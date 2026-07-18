@@ -1,0 +1,352 @@
+import Foundation
+import Observation
+import MahjongCore
+import MahjongAI
+
+/// What the SpriteKit scene must provide. Declared here (UI-framework-free)
+/// so the view model never touches SpriteKit types.
+@MainActor
+protocol BoardRenderer: AnyObject {
+    /// Animate the opening deal for a fresh hand.
+    func presentDeal(_ state: GameState) async
+    /// Animate the difference between two committed states.
+    func animate(from old: GameState, to new: GameState, events: [GameEvent]) async
+    /// Snap the board to match `state` (no animation), including the human's
+    /// current tile selection.
+    func sync(_ state: GameState, selected: Tile?)
+}
+
+@MainActor
+@Observable
+final class GameViewModel {
+    let rules = RuleSet.standard
+    /// The human always sits east (rendered at the bottom); the seeded dice
+    /// roll still decides which seat deals.
+    let humanSeat: Seat = .east
+
+    private(set) var state: GameState?
+    private(set) var outcome: Outcome?
+
+    /// Accumulated markers per seat across hands this session.
+    private(set) var markers: [Int] = [0, 0, 0, 0]
+    private(set) var handsPlayed = 0
+    private var dealPasses = 0
+    /// Set once per hand when the outcome lands, so bookkeeping never runs twice.
+    private var outcomeRecorded = false
+
+    var hasSavedSession: Bool {
+        SessionStore.hasSession
+    }
+
+    /// Claim prompt shown to the human during a claim window.
+    struct ClaimPrompt: Identifiable {
+        let id = UUID()
+        let discard: Tile
+        let claims: [Claim]
+    }
+    private(set) var claimPrompt: ClaimPrompt?
+    private var claimContinuation: CheckedContinuation<ClaimResponse, Never>?
+
+    /// Tap-to-select: first tap lifts the tile, Discard (or a second tap on
+    /// the same tile) commits.
+    private(set) var selectedTile: Tile?
+
+    // Monotonic counters observed by SwiftUI `.sensoryFeedback`/sound triggers.
+    private(set) var discardHaptic = 0
+    private(set) var claimHaptic = 0
+    private(set) var winHaptic = 0
+    private(set) var drawTick = 0
+
+    weak var renderer: (any BoardRenderer)?
+
+    private let bots: [Seat: BotPlayer]
+    private var loopTask: Task<Void, Never>?
+
+    init() {
+        var bots: [Seat: BotPlayer] = [:]
+        for seat in Seat.allCases where seat != humanSeat {
+            bots[seat] = BotPlayer(aggressiveness: 0.5)
+        }
+        self.bots = bots
+    }
+
+    // MARK: - Derived UI state
+
+    var isHumanTurn: Bool {
+        if case .readyToDiscard(let seat) = state?.phase { seat == humanSeat } else { false }
+    }
+
+    var humanCanDeclareWin: Bool {
+        guard let state else { return false }
+        return Reducer.legalActions(in: state, for: humanSeat, rules: rules).contains(.declareWin)
+    }
+
+    var humanKangOptions: [Tile] {
+        guard let state else { return [] }
+        return Reducer.legalActions(in: state, for: humanSeat, rules: rules).compactMap {
+            if case .declareKang(let tile) = $0 { tile } else { nil }
+        }
+    }
+
+    // MARK: - Game lifecycle
+
+    private var handStarted = false
+    /// True when the current hand was restored from disk — skip the deal
+    /// animation and pick up exactly where play left off.
+    private var resumedMidHand = false
+
+    func startNewGame(seed: UInt64 = UInt64.random(in: .min ... .max)) {
+        cancelLoop()
+        outcome = nil
+        selectedTile = nil
+        claimPrompt = nil
+        handStarted = false
+        resumedMidHand = false
+        outcomeRecorded = false
+        markers = [0, 0, 0, 0]
+        handsPlayed = 0
+        dealPasses = 0
+        state = GameState.newGame(seed: seed, rules: rules)
+        saveSession()
+        beginPlayIfReady()
+    }
+
+    /// Deals the next hand of the session: máno keeps the deal on a win, the
+    /// deal passes right on any loss, and (flagged simplification) the dealer
+    /// keeps the deal on a drawn hand. Round wind advances every four passes.
+    func startNextHand(seed: UInt64 = UInt64.random(in: .min ... .max)) {
+        guard let finished = state, case .finished(let result) = finished.phase else { return }
+        cancelLoop()
+
+        var dealer = finished.dealer
+        if case .won(let winner, _, _) = result, winner != finished.dealer {
+            dealer = finished.dealer.next
+            dealPasses += 1
+        }
+        let winds: [Seat] = [.east, .south, .west, .north]
+        let roundWind = winds[(dealPasses / 4) % 4]
+
+        outcome = nil
+        selectedTile = nil
+        claimPrompt = nil
+        handStarted = false
+        resumedMidHand = false
+        outcomeRecorded = false
+        state = GameState.newHand(seed: seed, dealer: dealer, roundWind: roundWind, rules: rules)
+        saveSession()
+        beginPlayIfReady()
+    }
+
+    /// Restores the saved session (if any) and continues the hand in place.
+    func resumeSavedSession() {
+        guard let session = SessionStore.load() else { return }
+        cancelLoop()
+        markers = session.markers
+        handsPlayed = session.handsPlayed
+        dealPasses = session.dealPasses
+        selectedTile = nil
+        claimPrompt = nil
+        handStarted = false
+        resumedMidHand = true
+        outcomeRecorded = false
+        state = session.game
+        if case .finished(let result) = session.game.phase {
+            // Saved right at a hand boundary: reopen the result sheet.
+            outcomeRecorded = true
+            outcome = result
+            handStarted = true
+        }
+        beginPlayIfReady()
+    }
+
+    /// Kicks off the opening deal + turn loop once the renderer is attached.
+    /// Called from the game starters and again when the board view appears, so
+    /// the deal animation is never lost to a wiring race.
+    func beginPlayIfReady() {
+        guard !handStarted, renderer != nil, let state else { return }
+        handStarted = true
+        let animateDeal = !resumedMidHand
+        loopTask = Task { [weak self] in
+            guard let self else { return }
+            if animateDeal {
+                await self.renderer?.presentDeal(state)
+            } else {
+                self.syncRenderer()
+            }
+            await self.advance()
+        }
+    }
+
+    private func saveSession() {
+        guard let state else { return }
+        SessionStore.save(SessionState(
+            game: state,
+            markers: markers,
+            handsPlayed: handsPlayed,
+            dealPasses: dealPasses
+        ))
+    }
+
+    func quitToMenu() {
+        cancelLoop()
+        state = nil
+        outcome = nil
+        selectedTile = nil
+        claimPrompt = nil
+    }
+
+    private func cancelLoop() {
+        loopTask?.cancel()
+        loopTask = nil
+        claimContinuation?.resume(returning: .pass)
+        claimContinuation = nil
+    }
+
+    // MARK: - Human input (from the scene and SwiftUI chrome)
+
+    func tileTapped(_ tile: Tile) {
+        guard isHumanTurn else { return }
+        if selectedTile == tile {
+            confirmDiscard()
+        } else {
+            selectedTile = tile
+            syncRenderer()
+        }
+    }
+
+    func confirmDiscard() {
+        guard isHumanTurn, let tile = selectedTile, let state,
+              Reducer.legalActions(in: state, for: humanSeat, rules: rules).contains(.discard(tile)) else { return }
+        selectedTile = nil
+        discardHaptic += 1
+        commitHumanAction(.discard(tile))
+    }
+
+    func declareWin() {
+        guard humanCanDeclareWin else { return }
+        selectedTile = nil
+        commitHumanAction(.declareWin)
+    }
+
+    func declareKang(_ tile: Tile) {
+        guard humanKangOptions.contains(tile) else { return }
+        selectedTile = nil
+        claimHaptic += 1
+        commitHumanAction(.declareKang(tile))
+    }
+
+    func respondToClaim(_ response: ClaimResponse) {
+        guard claimPrompt != nil, let continuation = claimContinuation else { return }
+        if case .claim = response {
+            claimHaptic += 1
+        }
+        claimPrompt = nil
+        claimContinuation = nil
+        continuation.resume(returning: response)
+    }
+
+    private func commitHumanAction(_ action: Action) {
+        loopTask?.cancel()
+        loopTask = Task { [weak self] in
+            guard let self else { return }
+            await self.applyAndAnimate(action)
+            await self.advance()
+        }
+    }
+
+    // MARK: - Turn loop
+
+    /// Drives the game forward until it needs human input or the hand ends.
+    private func advance() async {
+        while !Task.isCancelled {
+            guard let state else { return }
+            switch state.phase {
+            case .finished(let result):
+                if !outcomeRecorded {
+                    outcomeRecorded = true
+                    if case .won(let winner, let score, _) = result {
+                        markers[winner.rawValue] += score.markers
+                    }
+                    handsPlayed += 1
+                    saveSession()
+                }
+                outcome = result
+                winHaptic += 1
+                return
+
+            case .readyToDraw:
+                // Draws are automatic for everyone; a short beat keeps the
+                // motion readable.
+                await applyAndAnimate(.draw, delay: 0.25)
+
+            case .readyToDiscard(let seat):
+                if seat == humanSeat { return }
+                guard let action = await botDecision(for: seat) else { return }
+                await applyAndAnimate(action, delay: .random(in: 0.4...0.8))
+
+            case .awaitingClaims(let discard, let by, _):
+                guard let responder = GameRunner.actingSeat(in: state) else { return }
+                if responder == humanSeat {
+                    let claims = Reducer.legalClaims(for: humanSeat, discard: discard, by: by, state: state, rules: rules)
+                    if claims.isEmpty {
+                        await applyAndAnimate(.respond(seat: humanSeat, .pass))
+                    } else {
+                        let response = await promptHumanClaim(discard: discard, claims: claims)
+                        await applyAndAnimate(.respond(seat: humanSeat, response))
+                    }
+                } else {
+                    guard let action = await botDecision(for: responder) else { return }
+                    await applyAndAnimate(action)
+                }
+            }
+        }
+    }
+
+    private func promptHumanClaim(discard: Tile, claims: [Claim]) async -> ClaimResponse {
+        claimPrompt = ClaimPrompt(discard: discard, claims: claims)
+        return await withCheckedContinuation { continuation in
+            claimContinuation = continuation
+        }
+    }
+
+    /// Bot decisions are pure and Sendable — compute off the main actor.
+    private func botDecision(for seat: Seat) async -> Action? {
+        guard let state, let bot = bots[seat] else { return nil }
+        let rules = rules
+        return await Task.detached(priority: .userInitiated) {
+            bot.decide(state: state, seat: seat, rules: rules)
+        }.value
+    }
+
+    /// The single mutation point: everything goes through the engine, and the
+    /// scene animates each committed (old → new) transition to completion
+    /// before the loop advances.
+    private func applyAndAnimate(_ action: Action, delay: Double = 0) async {
+        guard let old = state else { return }
+        guard case .applied(let new, let events) = Reducer.apply(action, to: old, rules: rules) else {
+            assertionFailure("Engine rejected a vetted action: \(action)")
+            return
+        }
+        if delay > 0 {
+            try? await Task.sleep(for: .seconds(delay))
+        }
+        if Task.isCancelled { return }
+        state = new
+        saveSession()
+        if events.contains(where: { if case .meldExposed = $0 { true } else { false } }) {
+            claimHaptic += 1
+        }
+        if events.contains(where: { if case .drew = $0 { true } else { false } }) {
+            drawTick += 1
+        }
+        if case .discard = action, case .readyToDiscard(let seat) = old.phase, seat != humanSeat {
+            discardHaptic += 1
+        }
+        await renderer?.animate(from: old, to: new, events: events)
+    }
+
+    func syncRenderer() {
+        guard let state else { return }
+        renderer?.sync(state, selected: selectedTile)
+    }
+}

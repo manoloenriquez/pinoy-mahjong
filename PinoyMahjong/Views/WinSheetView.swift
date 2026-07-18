@@ -1,0 +1,95 @@
+import SwiftUI
+import MahjongCore
+
+struct WinSheetView: View {
+    let outcome: Outcome
+    let viewModel: GameViewModel
+
+    var body: some View {
+        VStack(spacing: 18) {
+            switch outcome {
+            case .won(let seat, let score, _):
+                Text(seat == .east ? "You win! 🎉" : "\(SeatNames.name(for: seat)) wins")
+                    .font(.largeTitle.bold())
+
+                VStack(spacing: 8) {
+                    row("Win type", score.winType == .bunot ? "Búnot (self-draw)" : "Tódas (off a discard)")
+                    ForEach(score.ambitions.filter { $0 != .bunot && $0 != .todas }, id: \.self) { ambition in
+                        row("Ambition", ambitionName(ambition))
+                    }
+                    Divider()
+                    row("Markers", "\(score.markers)")
+                        .font(.title3.bold())
+                }
+                .padding(.horizontal, 24)
+
+            case .drawn:
+                Text("Draw")
+                    .font(.largeTitle.bold())
+                Text("The wall ran out with no winner.")
+                    .foregroundStyle(.secondary)
+            }
+
+            // Session scoreboard across hands.
+            HStack(spacing: 18) {
+                ForEach(Seat.allCases, id: \.self) { seat in
+                    VStack(spacing: 2) {
+                        Text(SeatNames.name(for: seat))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("\(viewModel.markers[seat.rawValue])")
+                            .font(.headline.monospacedDigit())
+                    }
+                }
+            }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 20)
+            .background(.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+
+            HStack(spacing: 12) {
+                Button {
+                    viewModel.quitToMenu()
+                } label: {
+                    Text("Menu")
+                        .frame(width: 110)
+                        .padding(.vertical, 12)
+                        .background(.gray.opacity(0.25), in: Capsule())
+                }
+                Button {
+                    viewModel.startNextHand()
+                } label: {
+                    Text("Next Hand")
+                        .bold()
+                        .frame(width: 140)
+                        .padding(.vertical, 12)
+                        .background(Color(red: 0.95, green: 0.75, blue: 0.25), in: Capsule())
+                        .foregroundStyle(.black)
+                }
+            }
+            .padding(.top, 6)
+        }
+        .padding(.vertical, 28)
+        .presentationDetents([.medium])
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+        }
+    }
+
+    private func ambitionName(_ ambition: Ambition) -> String {
+        switch ambition {
+        case .bunot: "Búnot"
+        case .todas: "Tódas"
+        case .allChow: "All Chow"
+        case .allPung: "All Pung"
+        case .allUp: "All Up (concealed)"
+        case .escalera: "Escalera"
+        case .noFlower: "No Flower"
+        }
+    }
+}
