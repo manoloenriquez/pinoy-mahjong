@@ -5,6 +5,7 @@ import MahjongCore
 struct GameContainerView: View {
     @Bindable var viewModel: GameViewModel
     @State private var scene = GameScene(size: CGSize(width: 852, height: 393))
+    @State private var showsDiscardLog = false
 
     var body: some View {
         ZStack {
@@ -52,6 +53,19 @@ struct GameContainerView: View {
                         .background(.black.opacity(0.35), in: Capsule())
                         .foregroundStyle(.white)
                 }
+
+                // Hand sort control — the active mode is always visible.
+                Button {
+                    viewModel.cycleSortMode()
+                } label: {
+                    Label("Sort: \(viewModel.sortMode.label)", systemImage: "arrow.up.arrow.down")
+                        .font(.footnote.bold())
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(.black.opacity(0.35), in: Capsule())
+                        .foregroundStyle(.white)
+                }
+
                 Spacer()
 
                 // Running session tally.
@@ -67,6 +81,18 @@ struct GameContainerView: View {
                 .foregroundStyle(.white.opacity(0.9))
 
                 Spacer()
+
+                Button {
+                    showsDiscardLog.toggle()
+                } label: {
+                    Label("Log", systemImage: "list.bullet.rectangle")
+                        .font(.footnote.bold())
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(showsDiscardLog ? .white.opacity(0.25) : .black.opacity(0.35), in: Capsule())
+                        .foregroundStyle(.white)
+                }
+
                 if viewModel.isHumanTurn {
                     Text("Your turn")
                         .font(.footnote.bold())
@@ -82,6 +108,18 @@ struct GameContainerView: View {
             .padding(.horizontal, 16)
             .padding(.top, 8)
 
+            if showsDiscardLog {
+                HStack {
+                    Spacer()
+                    DiscardLogView(entries: viewModel.discardLogEntries) {
+                        showsDiscardLog = false
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+
             Spacer()
 
             if let prompt = viewModel.claimPrompt {
@@ -92,6 +130,7 @@ struct GameContainerView: View {
             }
         }
         .animation(.spring(duration: 0.3), value: viewModel.claimPrompt?.id)
+        .animation(.spring(duration: 0.25), value: showsDiscardLog)
     }
 
     private var humanActionBar: some View {
@@ -112,7 +151,7 @@ struct GameContainerView: View {
                 Button {
                     viewModel.declareKang(tile)
                 } label: {
-                    Text("Kang \(tile.notation)")
+                    Text("Kang \(tile.displayName)")
                         .font(.subheadline.bold())
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)

@@ -10,6 +10,7 @@ Swift 6 (strict concurrency), SwiftUI + SpriteKit app over two SPM library targe
 - `MahjongKit/Sources/MahjongCore` — the ONLY place rules live. Pure Foundation, value types, `Codable`/`Sendable`, seeded RNG inside `GameState`. All transitions via `Reducer.apply(_:to:rules:)`.
 - `MahjongKit/Sources/MahjongAI` — bots; pure functions of `(GameState, seat, RuleSet)`; must enumerate moves via `Reducer.legalActions`/`legalClaims`, never re-implement rules.
 - `PinoyMahjong/` — app. `GameViewModel` owns state (never mutates except via `apply`); `GameScene` is a stateless renderer; only `GameScene` touches `SKNode`/`SKAction`.
+- Presentation vocabulary (Balls/Sticks/Characters/Flower) lives ONLY in `PinoyMahjong/App/TileDisplay.swift` — every text surface routes through it. Hand sort modes in `ViewModel/HandSort.swift` are display-only (UserDefaults pref, never in GameState). Discard-log ordering refs persist in `SessionState.discardLog` (app-side; global order is not derivable from GameState — see comments).
 
 ## Commands
 - Validate: `cd MahjongKit && swift test` (must stay green; includes 50-game deterministic bot simulation).

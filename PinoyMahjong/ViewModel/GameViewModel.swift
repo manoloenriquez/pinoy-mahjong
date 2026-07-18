@@ -14,6 +14,9 @@ protocol BoardRenderer: AnyObject {
     /// Snap the board to match `state` (no animation), including the human's
     /// current tile selection.
     func sync(_ state: GameState, selected: Tile?)
+    /// Push view-only display concerns (hand sort mode, recent-discard
+    /// marker). Never carries authoritative game state.
+    func updateDisplay(sortMode: HandSortMode, lastDiscard: DiscardRef?)
 }
 
 @MainActor
@@ -50,6 +53,34 @@ final class GameViewModel {
     /// Tap-to-select: first tap lifts the tile, Discard (or a second tap on
     /// the same tile) commits.
     private(set) var selectedTile: Tile?
+
+    /// Hand display order — a UI preference persisted in UserDefaults,
+    /// deliberately outside GameState/SessionState.
+    private(set) var sortMode: HandSortMode = {
+        HandSortMode(rawValue: UserDefaults.standard.string(forKey: "handSortMode") ?? "") ?? .suit
+    }()
+
+    /// The newest settled discard on the board (the persistent marker).
+    /// Display state reconstructed from events, never part of GameState. When
+    /// the newest discard is claimed instead of settling, the previous settled
+    /// discard remains the newest on the board and keeps the marker.
+    private(set) var lastSettledDiscard: DiscardRef?
+
+    /// Chronological refs into the per-seat rivers for the current hand. See
+    /// SessionState.discardLog for why this ordering metadata must live
+    /// app-side: global order is not derivable from GameState.
+    private(set) var discardLog: [DiscardRef] = []
+
+    /// Log rows resolved through GameState (newest first). Refs that no longer
+    /// resolve are skipped defensively — content can never drift from engine
+    /// truth because no tiles are stored app-side.
+    var discardLogEntries: [(seat: Seat, tile: Tile)] {
+        guard let state else { return [] }
+        return discardLog.reversed().compactMap { ref in
+            guard state[ref.seat].discards.indices.contains(ref.index) else { return nil }
+            return (ref.seat, state[ref.seat].discards[ref.index])
+        }
+    }
 
     // Monotonic counters observed by SwiftUI `.sensoryFeedback`/sound triggers.
     private(set) var discardHaptic = 0
@@ -106,6 +137,8 @@ final class GameViewModel {
         markers = [0, 0, 0, 0]
         handsPlayed = 0
         dealPasses = 0
+        lastSettledDiscard = nil
+        discardLog = []
         state = GameState.newGame(seed: seed, rules: rules)
         saveSession()
         beginPlayIfReady()
@@ -132,6 +165,8 @@ final class GameViewModel {
         handStarted = false
         resumedMidHand = false
         outcomeRecorded = false
+        lastSettledDiscard = nil
+        discardLog = []
         state = GameState.newHand(seed: seed, dealer: dealer, roundWind: roundWind, rules: rules)
         saveSession()
         beginPlayIfReady()
@@ -149,6 +184,18 @@ final class GameViewModel {
         handStarted = false
         resumedMidHand = true
         outcomeRecorded = false
+        if session.discardLog.isEmpty {
+            // Save predates the discard log (or the hand had no discards):
+            // rebuild grouped by seat river. Chronological interleaving is
+            // unknowable here — flagged fallback; content is still exact.
+            discardLog = Seat.allCases.flatMap { seat in
+                session.game[seat].discards.indices.map { DiscardRef(seat: seat, index: $0) }
+            }
+            lastSettledDiscard = nil
+        } else {
+            discardLog = session.discardLog
+            lastSettledDiscard = session.discardLog.last
+        }
         state = session.game
         if case .finished(let result) = session.game.phase {
             // Saved right at a hand boundary: reopen the result sheet.
@@ -169,6 +216,7 @@ final class GameViewModel {
         loopTask = Task { [weak self] in
             guard let self else { return }
             if animateDeal {
+                self.renderer?.updateDisplay(sortMode: self.sortMode, lastDiscard: self.lastSettledDiscard)
                 await self.renderer?.presentDeal(state)
             } else {
                 self.syncRenderer()
@@ -183,7 +231,8 @@ final class GameViewModel {
             game: state,
             markers: markers,
             handsPlayed: handsPlayed,
-            dealPasses: dealPasses
+            dealPasses: dealPasses,
+            discardLog: discardLog
         ))
     }
 
@@ -203,6 +252,12 @@ final class GameViewModel {
     }
 
     // MARK: - Human input (from the scene and SwiftUI chrome)
+
+    func cycleSortMode() {
+        sortMode = sortMode.next
+        UserDefaults.standard.set(sortMode.rawValue, forKey: "handSortMode")
+        syncRenderer()
+    }
 
     func tileTapped(_ tile: Tile) {
         guard isHumanTurn else { return }
@@ -332,6 +387,16 @@ final class GameViewModel {
         }
         if Task.isCancelled { return }
         state = new
+        // Discard-history display state: only a settled discard moves the
+        // marker and enters the log. A claimed discard never settles, so the
+        // previous marker stands (it's still the newest tile on the board).
+        for event in events {
+            if case .discardSettled(_, let by) = event {
+                let ref = DiscardRef(seat: by, index: new[by].discards.count - 1)
+                lastSettledDiscard = ref
+                discardLog.append(ref)
+            }
+        }
         saveSession()
         if events.contains(where: { if case .meldExposed = $0 { true } else { false } }) {
             claimHaptic += 1
@@ -342,11 +407,13 @@ final class GameViewModel {
         if case .discard = action, case .readyToDiscard(let seat) = old.phase, seat != humanSeat {
             discardHaptic += 1
         }
+        renderer?.updateDisplay(sortMode: sortMode, lastDiscard: lastSettledDiscard)
         await renderer?.animate(from: old, to: new, events: events)
     }
 
     func syncRenderer() {
         guard let state else { return }
+        renderer?.updateDisplay(sortMode: sortMode, lastDiscard: lastSettledDiscard)
         renderer?.sync(state, selected: selectedTile)
     }
 }

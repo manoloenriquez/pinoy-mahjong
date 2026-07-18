@@ -9,7 +9,7 @@ struct ClaimPromptView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Text("Claim \(prompt.discard.notation)?")
+            Text("Claim \(prompt.discard.displayName)?")
                 .font(.headline)
                 .foregroundStyle(.white)
 
@@ -48,7 +48,9 @@ struct ClaimPromptView: View {
         case .win: "Win!"
         case .pung: "Pung"
         case .kang: "Kang"
-        case .chow(let a, let b): "Chow \(a.notation)·\(b.notation)"
+        case .chow(let a, let b):
+            // Show the whole resulting run in the shared compact form.
+            "Chow \(Meld(kind: .chow, tiles: [a, b, prompt.discard], isExposed: true).displayName)"
         }
     }
 

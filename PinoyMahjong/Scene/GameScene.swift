@@ -10,8 +10,21 @@ final class GameScene: SKScene {
     /// Human tile taps route back to the view model; the scene decides nothing.
     var onTileTapped: ((Tile) -> Void)?
 
+    /// Global corner-index switch — the future "purist mode" hook. Default on;
+    /// no UI for it this round.
+    @MainActor static var showsTileIndices = true
+
     private var lastRendered: GameState?
     private var selectedTile: Tile?
+
+    // View-only display concerns pushed by the view model (never authoritative
+    // game state): hand ordering and the newest settled discard's marker.
+    private var sortMode: HandSortMode = .suit
+    private var lastSettledDiscard: DiscardRef?
+
+    /// The one active transient action label — replaced, never queued, so fast
+    /// consecutive bot turns can't stack overlapping labels.
+    private var actionLabel: SKNode?
 
     private let humanSeat: Seat = .east
 
@@ -125,7 +138,29 @@ final class GameScene: SKScene {
     private func tileSprite(_ tile: Tile, size: CGSize, faceUp: Bool = true) -> SKSpriteNode {
         let sprite = SKSpriteNode(texture: faceUp ? TileArt.face(for: tile) : TileArt.back)
         sprite.size = size
+        if faceUp {
+            attachCornerIndex(to: sprite, tile: tile)
+        }
         return sprite
+    }
+
+    /// Playing-card-style corner index (rank + suit glyph), a reading aid over
+    /// the pictorial face. Deliberately a child node rather than baked into
+    /// the TileArt texture: faces load by identity so real art can drop into
+    /// the asset catalog later, and a baked-in numeral would be silently
+    /// destroyed by that swap. The label inherits the tile's seat rotation and
+    /// reads along the tile — simplest interpretation, flagged.
+    private func attachCornerIndex(to sprite: SKSpriteNode, tile: Tile) {
+        guard GameScene.showsTileIndices else { return }
+        let label = SKLabelNode(text: tile.cornerIndex)
+        label.fontName = "AvenirNext-Bold"
+        label.fontSize = max(7, (sprite.size.height * 0.2).rounded())
+        label.fontColor = SKColor(red: 0.16, green: 0.16, blue: 0.22, alpha: 0.92)
+        label.horizontalAlignmentMode = .left
+        label.verticalAlignmentMode = .top
+        label.position = CGPoint(x: -sprite.size.width / 2 + 2.5, y: sprite.size.height / 2 - 2)
+        label.zPosition = 1
+        sprite.addChild(label)
     }
 
     // MARK: - BoardRenderer
@@ -133,6 +168,17 @@ final class GameScene: SKScene {
     func sync(_ state: GameState, selected: Tile?) {
         selectedTile = selected
         render(state)
+    }
+
+    func updateDisplay(sortMode: HandSortMode, lastDiscard: DiscardRef?) {
+        let changed = sortMode != self.sortMode || lastDiscard != lastSettledDiscard
+        self.sortMode = sortMode
+        lastSettledDiscard = lastDiscard
+        // Re-render only on a standalone change (e.g. the sort control);
+        // during play the follow-up sync/animate does the drawing.
+        if changed, let lastRendered {
+            render(lastRendered)
+        }
     }
 
     func presentDeal(_ state: GameState) async {
@@ -212,6 +258,7 @@ final class GameScene: SKScene {
             return 0.4
 
         case .discarded(let seat, let tile):
+            showActionLabel(ActionPhrases.discards(seat: seat, tile: tile), near: seat)
             let f = frame(for: seat)
             let sprite = tileSprite(tile, size: riverTileSize)
             sprite.position = f.handCenter
@@ -231,6 +278,7 @@ final class GameScene: SKScene {
             return 0.45
 
         case .meldExposed(let seat, let meld), .kangDeclared(let seat, let meld):
+            showActionLabel(ActionPhrases.melds(seat: seat, meld: meld), near: seat)
             let f = frame(for: seat)
             for (index, tile) in meld.tiles.enumerated() {
                 let sprite = tileSprite(tile, size: meldTileSize)
@@ -249,9 +297,11 @@ final class GameScene: SKScene {
             return 0.6
 
         case .flowerRevealed(let seat):
+            showActionLabel(ActionPhrases.drawsFlower(seat: seat), near: seat)
             let f = frame(for: seat)
             let sprite = SKSpriteNode(texture: TileArt.flower)
             sprite.size = meldTileSize
+            attachCornerIndex(to: sprite, tile: .bonus(0))
             sprite.position = f.handCenter
             sprite.zRotation = f.rotation
             effectsLayer.addChild(sprite)
@@ -283,6 +333,50 @@ final class GameScene: SKScene {
         case .claimWindowOpened, .responded, .discardSettled, .turnAdvanced:
             return 0
         }
+    }
+
+    /// Floating "Marlon discards 5 Balls" label near the acting seat, faded
+    /// out after ~1.8 s. Exactly one lives at a time — a new label removes the
+    /// current one (replace, don't queue) so rapid bot turns never overlap.
+    private func showActionLabel(_ text: String, near seat: Seat) {
+        actionLabel?.removeFromParent()
+
+        let f = frame(for: seat)
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let label = SKLabelNode(text: text)
+        label.fontName = "AvenirNext-DemiBold"
+        label.fontSize = 13
+        label.fontColor = .white
+        label.verticalAlignmentMode = .center
+
+        let padding = CGSize(width: 20, height: 12)
+        let background = SKShapeNode(
+            rect: CGRect(x: -(label.frame.width + padding.width) / 2,
+                         y: -(label.frame.height + padding.height) / 2,
+                         width: label.frame.width + padding.width,
+                         height: label.frame.height + padding.height),
+            cornerRadius: 10
+        )
+        background.fillColor = SKColor(white: 0, alpha: 0.6)
+        background.strokeColor = .clear
+        background.addChild(label)
+        // Pull inward from the seat badge so the label stays on the felt and
+        // upright regardless of the seat's tile rotation.
+        background.position = CGPoint(
+            x: f.badgePosition.x + (center.x - f.badgePosition.x) * 0.3,
+            y: f.badgePosition.y + (center.y - f.badgePosition.y) * 0.3
+        )
+        background.zPosition = 40
+        background.alpha = 0
+        effectsLayer.addChild(background)
+        actionLabel = background
+
+        background.run(.sequence([
+            .fadeIn(withDuration: 0.12),
+            .wait(forDuration: 1.5),
+            .fadeOut(withDuration: 0.3),
+            .removeFromParent(),
+        ]))
     }
 
     private func celebrateWin(at seat: Seat, state: GameState) {
@@ -330,8 +424,10 @@ final class GameScene: SKScene {
         let player = state[seat]
 
         if seat == humanSeat {
-            // Auto-sorted for readability; selection lifts the tile.
-            let tiles = player.concealed.sorted()
+            // Display-ordered by the user's sort mode; re-applied on every
+            // render so draws/claims/flower replacements never drift out of
+            // order. Selection lifts the tile.
+            let tiles = HandSort.order(player.concealed, mode: sortMode)
             let step = humanTileSize.width + 3
             let start = f.handCenter.x - step * CGFloat(tiles.count - 1) / 2
             var liftedOne = false
@@ -413,6 +509,23 @@ final class GameScene: SKScene {
             let sprite = tileSprite(tile, size: riverTileSize)
             sprite.position = riverSlot(for: seat, index: index)
             sprite.zRotation = f.rotation
+            // Persistent marker on the newest settled discard board-wide:
+            // enlarged + outlined until the next discard replaces it.
+            if lastSettledDiscard == DiscardRef(seat: seat, index: index) {
+                sprite.setScale(1.14)
+                sprite.zPosition = 2
+                let outline = SKShapeNode(
+                    rect: CGRect(x: -riverTileSize.width / 2 - 1.5, y: -riverTileSize.height / 2 - 1.5,
+                                 width: riverTileSize.width + 3, height: riverTileSize.height + 3),
+                    cornerRadius: 4
+                )
+                outline.strokeColor = SKColor(red: 1, green: 0.85, blue: 0.3, alpha: 0.95)
+                outline.lineWidth = 2
+                outline.glowWidth = 2
+                outline.fillColor = .clear
+                outline.zPosition = 2
+                sprite.addChild(outline)
+            }
             layer.addChild(sprite)
         }
         // The pending discard sits highlighted at the end of the river.

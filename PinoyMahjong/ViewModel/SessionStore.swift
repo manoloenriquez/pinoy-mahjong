@@ -1,6 +1,14 @@
 import Foundation
 import MahjongCore
 
+/// A reference to one settled discard: seat + index into that seat's river.
+/// Display metadata only — the tile itself is always resolved through
+/// `GameState`, so log content can never drift from engine truth.
+struct DiscardRef: Codable, Equatable, Sendable {
+    var seat: Seat
+    var index: Int
+}
+
 /// Everything needed to restore a play session: the in-progress hand plus the
 /// cross-hand scoreboard. `GameState` is Codable and deterministic, so saving
 /// after every committed action makes force-quit resume exact.
@@ -13,12 +21,29 @@ struct SessionState: Codable, Sendable {
     /// round wind advances E→S→W→N (simplest interpretation of "a round is
     /// four hands"; flagged).
     var dealPasses: Int
+    /// Chronological order of the current hand's settled discards. Global
+    /// order across the four per-seat rivers is NOT derivable from `GameState`
+    /// alone, so this ordering metadata is persisted here (never inside
+    /// `GameState`); each ref still resolves its tile through `GameState`.
+    var discardLog: [DiscardRef]
 
-    init(game: GameState, markers: [Int] = [0, 0, 0, 0], handsPlayed: Int = 0, dealPasses: Int = 0) {
+    init(game: GameState, markers: [Int] = [0, 0, 0, 0], handsPlayed: Int = 0, dealPasses: Int = 0, discardLog: [DiscardRef] = []) {
         self.game = game
         self.markers = markers
         self.handsPlayed = handsPlayed
         self.dealPasses = dealPasses
+        self.discardLog = discardLog
+    }
+
+    // Custom decode so saves written before the discard log existed still load
+    // (the field simply defaults to empty). Encoding stays synthesized.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        game = try container.decode(GameState.self, forKey: .game)
+        markers = try container.decode([Int].self, forKey: .markers)
+        handsPlayed = try container.decode(Int.self, forKey: .handsPlayed)
+        dealPasses = try container.decode(Int.self, forKey: .dealPasses)
+        discardLog = try container.decodeIfPresent([DiscardRef].self, forKey: .discardLog) ?? []
     }
 }
 

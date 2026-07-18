@@ -38,6 +38,13 @@ xcodebuild -project PinoyMahjong/PinoyMahjong.xcodeproj -scheme PinoyMahjong \
 cd MahjongKit && swift test   # engine + AI suites, incl. 50 full seeded bot-vs-bot games
 ```
 
+## Board readability (round 2)
+
+- Every tile carries a playing-card-style corner index (rank + suit glyph: `●` Balls, `|` Sticks, `萬` Characters) rendered as a child node over the face — swappable art keeps the indices. Global off-switch: `GameScene.showsTileIndices`.
+- The newest settled discard is outlined gold; transient labels narrate every action ("Marlon pungs 1 Ball"); the Log button opens the hand's discard history (reconstructed through `GameState`, order metadata persisted app-side).
+- Sort button cycles the hand between **Suit** order and **Sets** grouping (completed sets → partials → isolated); the preference persists via UserDefaults, display-only.
+- All prose uses the shared display names in `PinoyMahjong/App/TileDisplay.swift` — Balls/Sticks/Characters/Flower, singular-aware. Change wording there only.
+
 ## Notes
 
 - All rules live in `MahjongCore` and read from `RuleSet` data; ship preset is `RuleSet.standard` (joker off). The AI and UI never re-derive rules — they ask `Reducer.legalActions`/`legalClaims`.
