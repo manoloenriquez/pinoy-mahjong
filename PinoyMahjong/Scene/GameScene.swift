@@ -101,19 +101,27 @@ final class GameScene: SKScene {
                 flowerOffset: CGVector(dx: 42, dy: 0)
             )
         case 1:
+            // River origin sits at c.y - 20, not symmetric with the left seat:
+            // this seat's river column 0 is its lowest slot, and on short
+            // (393 pt) landscape screens anything below that collides with the
+            // human's 58 pt-tall hand row. Verified: col 0 must clear y ≈ 75.
             return SeatFrame(
                 handCenter: CGPoint(x: w - 26, y: c.y),
-                meldCenter: CGPoint(x: w - 66, y: c.y - 130),
-                riverOrigin: CGPoint(x: c.x + 108, y: c.y - 56),
+                // Meld column grows upward from here; starting below c.y - 95
+                // would clip the right end of a full 17-tile human hand.
+                meldCenter: CGPoint(x: w - 66, y: c.y - 95),
+                riverOrigin: CGPoint(x: c.x + 108, y: c.y - 20),
                 rotation: .pi / 2,
                 badgePosition: CGPoint(x: w - 60, y: 158),
                 flowerOffset: CGVector(dx: 0, dy: -20)
             )
         case 2:
+            // Nudged away from center so the right seat's raised river keeps
+            // clearance from this seat's row 0 late in a hand.
             return SeatFrame(
                 handCenter: CGPoint(x: c.x, y: h - 26),
                 meldCenter: CGPoint(x: 150, y: h - 70),
-                riverOrigin: CGPoint(x: c.x + 90, y: c.y + 64),
+                riverOrigin: CGPoint(x: c.x + 90, y: c.y + 72),
                 rotation: .pi,
                 badgePosition: CGPoint(x: c.x + 210, y: h - 44),
                 flowerOffset: CGVector(dx: 46, dy: 0)
