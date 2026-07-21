@@ -18,9 +18,14 @@ final class GameScene: SKScene {
     private var selectedTile: Tile?
 
     // View-only display concerns pushed by the view model (never authoritative
-    // game state): hand ordering and the newest settled discard's marker.
+    // game state): hand ordering, the newest settled discard's marker, and the
+    // human's just-drawn tile (rendered apart from the sorted hand).
     private var sortMode: HandSortMode = .suit
     private var lastSettledDiscard: DiscardRef?
+    private var drawnTile: Tile?
+
+    /// Extra space between the sorted hand and the separated drawn tile.
+    private let drawnTileGap: CGFloat = 14
 
     /// The one active transient action label — replaced, never queued, so fast
     /// consecutive bot turns can't stack overlapping labels.
@@ -178,10 +183,11 @@ final class GameScene: SKScene {
         render(state)
     }
 
-    func updateDisplay(sortMode: HandSortMode, lastDiscard: DiscardRef?) {
-        let changed = sortMode != self.sortMode || lastDiscard != lastSettledDiscard
+    func updateDisplay(sortMode: HandSortMode, lastDiscard: DiscardRef?, drawnTile: Tile?) {
+        let changed = sortMode != self.sortMode || lastDiscard != lastSettledDiscard || drawnTile != self.drawnTile
         self.sortMode = sortMode
         lastSettledDiscard = lastDiscard
+        self.drawnTile = drawnTile
         // Re-render only on a standalone change (e.g. the sort control);
         // during play the follow-up sync/animate does the drawing.
         if changed, let lastRendered {
@@ -241,7 +247,7 @@ final class GameScene: SKScene {
             duration = max(duration, runAnimation(for: event, old: old, new: new))
         }
         if duration > 0 {
-            try? await Task.sleep(for: .seconds(min(duration, 1.4)))
+            try? await Task.sleep(for: .seconds(min(duration, 2.0)))
         }
         render(new)
     }
@@ -258,32 +264,72 @@ final class GameScene: SKScene {
             sprite.zRotation = f.rotation
             sprite.alpha = 0
             effectsLayer.addChild(sprite)
+            // The human's draw flies to the separated slot it will occupy
+            // (updateDisplay has already run), so motion continuity points at
+            // the new tile; a one-shot glow ring marks the arrival. The
+            // persistent signal is the gap rendered by renderHand.
+            let target = isHuman
+                ? humanHandLayout(new[seat]).last.map { CGPoint(x: $0.x, y: f.handCenter.y) } ?? f.handCenter
+                : f.handCenter
             sprite.run(.sequence([
-                .group([.fadeIn(withDuration: 0.1), moveEased(to: f.handCenter, duration: 0.28)]),
+                .group([.fadeIn(withDuration: 0.1), moveEased(to: target, duration: 0.28)]),
                 .fadeOut(withDuration: 0.08),
                 .removeFromParent(),
             ]))
-            return 0.4
+            if isHuman {
+                let ring = SKShapeNode(
+                    rect: CGRect(x: -humanTileSize.width / 2 - 3, y: -humanTileSize.height / 2 - 3,
+                                 width: humanTileSize.width + 6, height: humanTileSize.height + 6),
+                    cornerRadius: 6
+                )
+                ring.strokeColor = SKColor(red: 1, green: 0.85, blue: 0.3, alpha: 0.9)
+                ring.lineWidth = 2.5
+                ring.glowWidth = 3
+                ring.fillColor = .clear
+                ring.position = target
+                ring.alpha = 0
+                ring.zPosition = 5
+                effectsLayer.addChild(ring)
+                ring.run(.sequence([
+                    .wait(forDuration: 0.3),
+                    .fadeIn(withDuration: 0.1),
+                    .wait(forDuration: 0.35),
+                    .fadeOut(withDuration: 0.25),
+                    .removeFromParent(),
+                ]))
+            }
+            return isHuman ? 0.55 : 0.4
 
         case .discarded(let seat, let tile):
-            showActionLabel(ActionPhrases.discards(seat: seat, tile: tile), near: seat)
+            showActionLabel(ActionPhrases.discards(seat: seat, tile: tile), near: seat, tile: tile)
             let f = frame(for: seat)
-            let sprite = tileSprite(tile, size: riverTileSize)
-            sprite.position = f.handCenter
-            sprite.zRotation = f.rotation
-            effectsLayer.addChild(sprite)
+            // Discard spotlight: the tile leaves the hand at readable size,
+            // holds upright above the discarder's river so the player has time
+            // to register it, then shrinks into its slot. The turn loop awaits
+            // this duration, so the hold is what buys the reading time.
             let slot = riverSlot(for: seat, index: new[seat].discards.count, pending: true)
+            let stage = CGPoint(
+                x: slot.x + (center.x - slot.x) * 0.35,
+                y: slot.y + (center.y - slot.y) * 0.35
+            )
+            let stageSize = CGSize(width: 40, height: 53)
+            let sprite = tileSprite(tile, size: stageSize)
+            sprite.position = f.handCenter
+            sprite.zRotation = 0 // upright while staged, whatever the seat
+            sprite.zPosition = 30
+            effectsLayer.addChild(sprite)
+            let settleScale = riverTileSize.width / stageSize.width
             sprite.run(.sequence([
+                moveEased(to: stage, duration: 0.3),
+                .wait(forDuration: 0.8),
                 .group([
-                    moveEased(to: slot, duration: 0.32),
-                    .rotate(toAngle: f.rotation, duration: 0.32),
-                    .scale(to: 1.15, duration: 0.16),
+                    moveEased(to: slot, duration: 0.3),
+                    .scale(to: settleScale, duration: 0.3),
+                    .rotate(toAngle: f.rotation, duration: 0.3),
                 ]),
-                .scale(to: 1.0, duration: 0.1),
-                .wait(forDuration: 0.35),
                 .removeFromParent(),
             ]))
-            return 0.45
+            return 1.5
 
         case .meldExposed(let seat, let meld), .kangDeclared(let seat, let meld):
             showActionLabel(ActionPhrases.melds(seat: seat, meld: meld), near: seat)
@@ -343,10 +389,11 @@ final class GameScene: SKScene {
         }
     }
 
-    /// Floating "Marlon discards 5 Balls" label near the acting seat, faded
-    /// out after ~1.8 s. Exactly one lives at a time — a new label removes the
-    /// current one (replace, don't queue) so rapid bot turns never overlap.
-    private func showActionLabel(_ text: String, near seat: Seat) {
+    /// Floating "Marlon discards 5 Balls" label near the acting seat — with
+    /// the tile's face inline when one is given — faded out after ~2.7 s.
+    /// Exactly one lives at a time — a new label removes the current one
+    /// (replace, don't queue) so rapid bot turns never overlap.
+    private func showActionLabel(_ text: String, near seat: Seat, tile: Tile? = nil) {
         actionLabel?.removeFromParent()
 
         let f = frame(for: seat)
@@ -357,16 +404,26 @@ final class GameScene: SKScene {
         label.fontColor = .white
         label.verticalAlignmentMode = .center
 
+        let miniSize = CGSize(width: 19, height: 25)
+        let miniSpacing: CGFloat = tile != nil ? miniSize.width + 6 : 0
         let padding = CGSize(width: 20, height: 12)
+        let contentWidth = label.frame.width + miniSpacing + padding.width
+        let contentHeight = max(label.frame.height + padding.height, tile != nil ? miniSize.height + 8 : 0)
         let background = SKShapeNode(
-            rect: CGRect(x: -(label.frame.width + padding.width) / 2,
-                         y: -(label.frame.height + padding.height) / 2,
-                         width: label.frame.width + padding.width,
-                         height: label.frame.height + padding.height),
+            rect: CGRect(x: -contentWidth / 2, y: -contentHeight / 2,
+                         width: contentWidth, height: contentHeight),
             cornerRadius: 10
         )
         background.fillColor = SKColor(white: 0, alpha: 0.6)
         background.strokeColor = .clear
+        if let tile {
+            // The actual tile face inside the bubble: reading the art beats
+            // parsing words at a glance.
+            let mini = tileSprite(tile, size: miniSize)
+            mini.position = CGPoint(x: -contentWidth / 2 + padding.width / 2 + miniSize.width / 2, y: 0)
+            background.addChild(mini)
+            label.position.x = miniSpacing / 2
+        }
         background.addChild(label)
         // Pull inward from the seat badge so the label stays on the felt and
         // upright regardless of the seat's tile rotation.
@@ -381,7 +438,7 @@ final class GameScene: SKScene {
 
         background.run(.sequence([
             .fadeIn(withDuration: 0.12),
-            .wait(forDuration: 1.5),
+            .wait(forDuration: 2.4),
             .fadeOut(withDuration: 0.3),
             .removeFromParent(),
         ]))
@@ -434,16 +491,15 @@ final class GameScene: SKScene {
         if seat == humanSeat {
             // Display-ordered by the user's sort mode; re-applied on every
             // render so draws/claims/flower replacements never drift out of
-            // order. Selection lifts the tile.
-            let tiles = HandSort.order(player.concealed, mode: sortMode)
-            let step = humanTileSize.width + 3
-            let start = f.handCenter.x - step * CGFloat(tiles.count - 1) / 2
+            // order. The just-drawn tile sits apart after a gap on the right
+            // (mahjong-client convention) until the turn ends. Selection lifts
+            // the tile.
             var liftedOne = false
-            for (index, tile) in tiles.enumerated() {
-                let sprite = tileSprite(tile, size: humanTileSize)
-                sprite.position = CGPoint(x: start + step * CGFloat(index), y: f.handCenter.y)
-                sprite.name = "human_\(tile.notation)_\(index)"
-                if tile == selectedTile, !liftedOne {
+            for (index, slot) in humanHandLayout(player).enumerated() {
+                let sprite = tileSprite(slot.tile, size: humanTileSize)
+                sprite.position = CGPoint(x: slot.x, y: f.handCenter.y)
+                sprite.name = "human_\(slot.tile.notation)_\(index)"
+                if slot.tile == selectedTile, !liftedOne {
                     liftedOne = true
                     // Lift-and-snap: eased pop instead of teleporting up.
                     let lift = SKAction.moveBy(x: 0, y: 16, duration: 0.09)
@@ -463,6 +519,27 @@ final class GameScene: SKScene {
                 sprite.zRotation = f.rotation
                 layer.addChild(sprite)
             }
+        }
+    }
+
+    /// Display order + x-position for each tile in the human's hand row: the
+    /// sorted hand, then (if held) the just-drawn tile after a gap. One
+    /// instance is pulled by identity, so a duplicate of the drawn tile still
+    /// sorts normally.
+    private func humanHandLayout(_ player: Player) -> [(tile: Tile, x: CGFloat)] {
+        var concealed = player.concealed
+        var separated: Tile?
+        if let drawn = drawnTile, let index = concealed.firstIndex(of: drawn) {
+            concealed.remove(at: index)
+            separated = drawn
+        }
+        let tiles = HandSort.order(concealed, mode: sortMode) + (separated.map { [$0] } ?? [])
+        let step = humanTileSize.width + 3
+        let gap: CGFloat = separated != nil ? drawnTileGap : 0
+        let start = frame(for: humanSeat).handCenter.x - (step * CGFloat(tiles.count - 1) + gap) / 2
+        return tiles.enumerated().map { index, tile in
+            let extra = (separated != nil && index == tiles.count - 1) ? gap : 0
+            return (tile, start + step * CGFloat(index) + extra)
         }
     }
 

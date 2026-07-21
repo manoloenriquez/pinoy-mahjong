@@ -15,8 +15,9 @@ protocol BoardRenderer: AnyObject {
     /// current tile selection.
     func sync(_ state: GameState, selected: Tile?)
     /// Push view-only display concerns (hand sort mode, recent-discard
-    /// marker). Never carries authoritative game state.
-    func updateDisplay(sortMode: HandSortMode, lastDiscard: DiscardRef?)
+    /// marker, the human's just-drawn tile). Never carries authoritative
+    /// game state.
+    func updateDisplay(sortMode: HandSortMode, lastDiscard: DiscardRef?, drawnTile: Tile?)
 }
 
 @MainActor
@@ -70,6 +71,12 @@ final class GameViewModel {
     /// SessionState.discardLog for why this ordering metadata must live
     /// app-side: global order is not derivable from GameState.
     private(set) var discardLog: [DiscardRef] = []
+
+    /// The tile the human just drew, rendered apart from the sorted hand until
+    /// the turn ends. Display state from events only — GameState doesn't mark
+    /// which concealed tile arrived last — so it isn't persisted: after a
+    /// mid-turn resume the hand renders fully merged (flagged simplification).
+    private(set) var lastDrawnTile: Tile?
 
     /// Log rows resolved through GameState (newest first). Refs that no longer
     /// resolve are skipped defensively — content can never drift from engine
@@ -139,6 +146,7 @@ final class GameViewModel {
         dealPasses = 0
         lastSettledDiscard = nil
         discardLog = []
+        lastDrawnTile = nil
         state = GameState.newGame(seed: seed, rules: rules)
         saveSession()
         beginPlayIfReady()
@@ -167,6 +175,7 @@ final class GameViewModel {
         outcomeRecorded = false
         lastSettledDiscard = nil
         discardLog = []
+        lastDrawnTile = nil
         state = GameState.newHand(seed: seed, dealer: dealer, roundWind: roundWind, rules: rules)
         saveSession()
         beginPlayIfReady()
@@ -196,6 +205,7 @@ final class GameViewModel {
             discardLog = session.discardLog
             lastSettledDiscard = session.discardLog.last
         }
+        lastDrawnTile = nil
         state = session.game
         if case .finished(let result) = session.game.phase {
             // Saved right at a hand boundary: reopen the result sheet.
@@ -216,7 +226,7 @@ final class GameViewModel {
         loopTask = Task { [weak self] in
             guard let self else { return }
             if animateDeal {
-                self.renderer?.updateDisplay(sortMode: self.sortMode, lastDiscard: self.lastSettledDiscard)
+                self.renderer?.updateDisplay(sortMode: self.sortMode, lastDiscard: self.lastSettledDiscard, drawnTile: self.lastDrawnTile)
                 await self.renderer?.presentDeal(state)
             } else {
                 self.syncRenderer()
@@ -337,7 +347,10 @@ final class GameViewModel {
             case .readyToDiscard(let seat):
                 if seat == humanSeat { return }
                 guard let action = await botDecision(for: seat) else { return }
-                await applyAndAnimate(action, delay: .random(in: 0.4...0.8))
+                // Kept short: the discard spotlight hold supplies the reading
+                // time, so long idle "thinking" here would compound into a
+                // sluggish game.
+                await applyAndAnimate(action, delay: .random(in: 0.25...0.45))
 
             case .awaitingClaims(let discard, let by, _):
                 guard let responder = GameRunner.actingSeat(in: state) else { return }
@@ -391,10 +404,21 @@ final class GameViewModel {
         // marker and enters the log. A claimed discard never settles, so the
         // previous marker stands (it's still the newest tile on the board).
         for event in events {
-            if case .discardSettled(_, let by) = event {
+            switch event {
+            case .discardSettled(_, let by):
                 let ref = DiscardRef(seat: by, index: new[by].discards.count - 1)
                 lastSettledDiscard = ref
                 discardLog.append(ref)
+            case .drew(let seat, let tile) where seat == humanSeat:
+                lastDrawnTile = tile
+            case .discarded(let seat, _) where seat == humanSeat:
+                lastDrawnTile = nil
+            case .meldExposed(let seat, _) where seat == humanSeat:
+                // A claim grants the turn without a draw; drop any stale value
+                // so no old tile renders separated.
+                lastDrawnTile = nil
+            default:
+                break
             }
         }
         saveSession()
@@ -407,13 +431,13 @@ final class GameViewModel {
         if case .discard = action, case .readyToDiscard(let seat) = old.phase, seat != humanSeat {
             discardHaptic += 1
         }
-        renderer?.updateDisplay(sortMode: sortMode, lastDiscard: lastSettledDiscard)
+        renderer?.updateDisplay(sortMode: sortMode, lastDiscard: lastSettledDiscard, drawnTile: lastDrawnTile)
         await renderer?.animate(from: old, to: new, events: events)
     }
 
     func syncRenderer() {
         guard let state else { return }
-        renderer?.updateDisplay(sortMode: sortMode, lastDiscard: lastSettledDiscard)
+        renderer?.updateDisplay(sortMode: sortMode, lastDiscard: lastSettledDiscard, drawnTile: lastDrawnTile)
         renderer?.sync(state, selected: selectedTile)
     }
 }
