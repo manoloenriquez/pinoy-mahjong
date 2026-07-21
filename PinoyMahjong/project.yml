@@ -27,12 +27,19 @@ targets:
         SWIFT_VERSION: "6.0"
         SWIFT_STRICT_CONCURRENCY: complete
         GENERATE_INFOPLIST_FILE: true
+        INFOPLIST_KEY_CFBundleDisplayName: "Pinoy Mahjong"
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: false
+        INFOPLIST_KEY_NSHumanReadableCopyright: "Copyright © 2026 Manolo Enriquez. All rights reserved."
         INFOPLIST_KEY_UILaunchScreen_Generation: true
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UIStatusBarHidden: true
         INFOPLIST_KEY_UIRequiresFullScreen: true
         TARGETED_DEVICE_FAMILY: "1,2"
-        CODE_SIGNING_ALLOWED: "NO"
+        # Automatic signing for on-device runs. Simulator builds still work
+        # unsigned (the simulator ad-hoc-signs with "-"). To run on a physical
+        # device, set your team once in Xcode's Signing & Capabilities tab, or
+        # bake DEVELOPMENT_TEAM here so it survives `xcodegen generate`.
+        CODE_SIGN_STYLE: Automatic
         CURRENT_PROJECT_VERSION: 1
         MARKETING_VERSION: "1.0"
