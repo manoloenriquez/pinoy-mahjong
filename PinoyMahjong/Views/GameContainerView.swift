@@ -7,6 +7,7 @@ struct GameContainerView: View {
     @Bindable var viewModel: GameViewModel
     @State private var scene = GameScene(size: CGSize(width: 852, height: 393))
     @State private var showsDiscardLog = false
+    @State private var confirmHostQuit = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -20,6 +21,7 @@ struct GameContainerView: View {
                     .ignoresSafeArea()
                     .onAppear {
                         scene.size = proxy.size
+                        scene.localSeat = viewModel.localSeat
                         scene.onTileTapped = { tile in
                             viewModel.tileTapped(tile)
                         }
@@ -43,13 +45,41 @@ struct GameContainerView: View {
             WinSheetView(outcome: boxed.outcome, viewModel: viewModel)
                 .interactiveDismissDisabled()
         }
+        // Quitting as host ends the table for everyone — confirm first.
+        .confirmationDialog(
+            "End the game for everyone at the table?",
+            isPresented: $confirmHostQuit,
+            titleVisibility: .visible
+        ) {
+            Button("End Game", role: .destructive) {
+                viewModel.quitToMenu()
+            }
+            Button("Keep Playing", role: .cancel) {}
+        }
+        // The host vanished (quit, crash, backgrounded) — nothing to play on.
+        .alert(
+            "Game over",
+            isPresented: multiplayerEndedBinding,
+            actions: {
+                Button("OK") {
+                    viewModel.quitToMenu()
+                }
+            },
+            message: {
+                Text(viewModel.multiplayerEnded ?? "")
+            }
+        )
     }
 
     private func overlayChrome(boardScale: CGFloat) -> some View {
         VStack {
             HStack {
                 Button {
-                    viewModel.quitToMenu()
+                    if viewModel.isHost {
+                        confirmHostQuit = true
+                    } else {
+                        viewModel.quitToMenu()
+                    }
                 } label: {
                     Label("Menu", systemImage: "line.3.horizontal")
                         .font(.footnote.bold())
@@ -117,6 +147,13 @@ struct GameContainerView: View {
                         .padding(.vertical, 7)
                         .background(.yellow.opacity(0.85), in: Capsule())
                         .foregroundStyle(.black)
+                } else if let name = viewModel.waitingOnName {
+                    Text("Waiting for \(name)…")
+                        .font(.footnote.bold())
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(.black.opacity(0.35), in: Capsule())
+                        .foregroundStyle(.white.opacity(0.85))
                 } else {
                     // Keeps the tally centered when the turn chip is absent.
                     Color.clear.frame(width: 70, height: 1)
@@ -124,6 +161,17 @@ struct GameContainerView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
+
+            if let notice = viewModel.disconnectNotice {
+                Text(notice)
+                    .font(.footnote.bold())
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.orange.opacity(0.92), in: Capsule())
+                    .foregroundStyle(.black)
+                    .padding(.top, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
 
             if let notice = viewModel.claimLostNotice {
                 Text(notice)
@@ -176,6 +224,7 @@ struct GameContainerView: View {
         .animation(.spring(duration: 0.3), value: viewModel.claimPrompt?.id)
         .animation(.spring(duration: 0.25), value: showsDiscardLog)
         .animation(.spring(duration: 0.25), value: viewModel.claimLostNotice)
+        .animation(.spring(duration: 0.25), value: viewModel.disconnectNotice)
         .animation(.spring(duration: 0.25), value: viewModel.coachAdvice)
     }
 
@@ -232,7 +281,7 @@ struct GameContainerView: View {
     /// fourth copy) reads as an upgrade — testers took the plain "Kang" label
     /// for a bug ("I already punged this").
     private func kangButtonLabel(for tile: Tile) -> String {
-        let promotesPung = viewModel.state?[viewModel.humanSeat].melds
+        let promotesPung = viewModel.state?[viewModel.localSeat].melds
             .contains { $0.kind == .pung && $0.tiles.first == tile } ?? false
         return promotesPung ? "Upgrade to Kang \(tile.displayName)" : "Kang \(tile.displayName)"
     }
@@ -246,6 +295,13 @@ struct GameContainerView: View {
     private var outcomeBinding: Binding<OutcomeBox?> {
         Binding(
             get: { viewModel.outcome.map { OutcomeBox(outcome: $0) } },
+            set: { _ in }
+        )
+    }
+
+    private var multiplayerEndedBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.multiplayerEnded != nil },
             set: { _ in }
         )
     }

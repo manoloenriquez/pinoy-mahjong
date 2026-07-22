@@ -2,6 +2,11 @@ import SwiftUI
 
 struct MainMenuView: View {
     let viewModel: GameViewModel
+    let onMultiplayer: (LobbyViewModel.Mode) -> Void
+
+    private let gold = Color(red: 0.95, green: 0.75, blue: 0.25)
+    private let goldText = Color(red: 0.25, green: 0.15, blue: 0.02)
+    private let teal = Color(red: 0.16, green: 0.55, blue: 0.52)
 
     var body: some View {
         ZStack {
@@ -12,92 +17,128 @@ struct MainMenuView: View {
             )
             .ignoresSafeArea()
 
-            // Compact enough for iPhone landscape (~400 pt tall) with both
-            // option rows visible.
-            VStack(spacing: 14) {
-                VStack(spacing: 4) {
-                    // Simple tile motif — the mahjong emoji doesn't render on
-                    // all simulator configurations.
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(Color(red: 0.97, green: 0.95, blue: 0.89))
-                        .frame(width: 40, height: 53)
-                        .overlay(
-                            Text("萬")
-                                .font(.system(size: 28, weight: .semibold))
-                                .foregroundStyle(Color(red: 0.72, green: 0.15, blue: 0.15))
-                        )
-                        .shadow(radius: 4, y: 2)
-                    Text("Pinoy Mahjong")
-                        .font(.system(size: 32, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                    Text("16 tiles · 5 sets + a pair · you vs three bots")
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.7))
-                }
+            // The full column is taller than an iPhone's landscape height once
+            // every row is present (Resume + multiplayer + coach + options),
+            // so let the layout degrade gracefully instead of hand-tuning one
+            // size: the roomy variant where it fits (iPad), a tightened one
+            // everywhere else.
+            ViewThatFits(in: .vertical) {
+                menu(compact: false)
+                menu(compact: true)
+            }
+        }
+    }
 
-                VStack(spacing: 10) {
-                    if viewModel.hasSavedSession {
-                        Button {
-                            viewModel.resumeSavedSession()
-                        } label: {
-                            Text("Resume")
-                                .font(.title3.bold())
-                                .frame(width: 220)
-                                .padding(.vertical, 11)
-                                .background(Color(red: 0.95, green: 0.75, blue: 0.25), in: Capsule())
-                                .foregroundStyle(Color(red: 0.25, green: 0.15, blue: 0.02))
-                        }
-                    }
+    private func menu(compact: Bool) -> some View {
+        VStack(spacing: compact ? 8 : 14) {
+            VStack(spacing: 4) {
+                // Simple tile motif — the mahjong emoji doesn't render on
+                // all simulator configurations.
+                RoundedRectangle(cornerRadius: compact ? 6 : 8)
+                    .fill(Color(red: 0.97, green: 0.95, blue: 0.89))
+                    .frame(width: compact ? 32 : 40, height: compact ? 42 : 53)
+                    .overlay(
+                        Text("萬")
+                            .font(.system(size: compact ? 22 : 28, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.72, green: 0.15, blue: 0.15))
+                    )
+                    .shadow(radius: 4, y: 2)
+                Text("Pinoy Mahjong")
+                    .font(.system(size: compact ? 26 : 32, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("16 tiles · 5 sets + a pair · you vs three bots")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+
+            VStack(spacing: compact ? 7 : 10) {
+                if viewModel.hasSavedSession {
                     Button {
-                        viewModel.startNewGame()
+                        viewModel.resumeSavedSession()
                     } label: {
-                        Text("New Game")
+                        Text("Resume")
                             .font(.title3.bold())
                             .frame(width: 220)
-                            .padding(.vertical, 11)
-                            .background(
-                                viewModel.hasSavedSession ? AnyShapeStyle(.white.opacity(0.15)) : AnyShapeStyle(Color(red: 0.95, green: 0.75, blue: 0.25)),
-                                in: Capsule()
-                            )
-                            .foregroundStyle(viewModel.hasSavedSession ? Color.white : Color(red: 0.25, green: 0.15, blue: 0.02))
+                            .padding(.vertical, compact ? 8 : 11)
+                            .background(gold, in: Capsule())
+                            .foregroundStyle(goldText)
                     }
+                }
+                Button {
+                    viewModel.startNewGame()
+                } label: {
+                    Text("New Game")
+                        .font(.title3.bold())
+                        .frame(width: 220)
+                        .padding(.vertical, compact ? 8 : 11)
+                        .background(
+                            viewModel.hasSavedSession ? AnyShapeStyle(.white.opacity(0.15)) : AnyShapeStyle(gold),
+                            in: Capsule()
+                        )
+                        .foregroundStyle(viewModel.hasSavedSession ? Color.white : goldText)
+                }
 
-                    // Beginner mode: the coach recommends moves and explains
-                    // the game as you play.
+                // Local multiplayer over Wi-Fi/Bluetooth: host a table or
+                // join a nearby one. Bots fill any empty seats.
+                HStack(spacing: 8) {
                     Button {
-                        viewModel.toggleCoach()
+                        onMultiplayer(.host)
                     } label: {
-                        Text(viewModel.coachEnabled ? "🎓 Coach: On" : "Coach: Off")
+                        Label("Host", systemImage: "antenna.radiowaves.left.and.right")
                             .font(.subheadline.bold())
-                            .frame(width: 220)
-                            .padding(.vertical, 10)
-                            .background(
-                                viewModel.coachEnabled
-                                    ? AnyShapeStyle(Color(red: 0.16, green: 0.55, blue: 0.52))
-                                    : AnyShapeStyle(.white.opacity(0.15)),
-                                in: Capsule()
-                            )
+                            .frame(width: 106)
+                            .padding(.vertical, compact ? 8 : 10)
+                            .background(.white.opacity(0.15), in: Capsule())
                             .foregroundStyle(.white)
                     }
+                    Button {
+                        onMultiplayer(.join)
+                    } label: {
+                        Label("Join", systemImage: "wifi")
+                            .font(.subheadline.bold())
+                            .frame(width: 106)
+                            .padding(.vertical, compact ? 8 : 10)
+                            .background(.white.opacity(0.15), in: Capsule())
+                            .foregroundStyle(.white)
+                    }
+                }
+
+                // Beginner mode: the coach recommends moves and explains
+                // the game as you play.
+                Button {
+                    viewModel.toggleCoach()
+                } label: {
+                    Text(viewModel.coachEnabled ? "🎓 Coach: On" : "Coach: Off")
+                        .font(.subheadline.bold())
+                        .frame(width: 220)
+                        .padding(.vertical, compact ? 8 : 10)
+                        .background(
+                            viewModel.coachEnabled ? AnyShapeStyle(teal) : AnyShapeStyle(.white.opacity(0.15)),
+                            in: Capsule()
+                        )
+                        .foregroundStyle(.white)
+                }
+                if !compact {
                     Text("New to mahjong? Turn the coach on.")
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.55))
-
-                    optionRow(
-                        title: "Difficulty",
-                        options: Difficulty.allCases.map { ($0.label, $0 == viewModel.difficulty) },
-                        select: { viewModel.selectDifficulty(Difficulty.allCases[$0]) },
-                        accent: Color(red: 0.95, green: 0.75, blue: 0.25)
-                    )
-                    optionRow(
-                        title: "Speed",
-                        options: GameSpeed.allCases.map { ($0.label, $0 == viewModel.speed) },
-                        select: { viewModel.selectSpeed(GameSpeed.allCases[$0]) },
-                        accent: Color(red: 0.16, green: 0.55, blue: 0.52)
-                    )
                 }
+
+                optionRow(
+                    title: "Difficulty",
+                    options: Difficulty.allCases.map { ($0.label, $0 == viewModel.difficulty) },
+                    select: { viewModel.selectDifficulty(Difficulty.allCases[$0]) },
+                    accent: gold
+                )
+                optionRow(
+                    title: "Speed",
+                    options: GameSpeed.allCases.map { ($0.label, $0 == viewModel.speed) },
+                    select: { viewModel.selectSpeed(GameSpeed.allCases[$0]) },
+                    accent: teal
+                )
             }
         }
+        .padding(.vertical, 10)
     }
 
     /// Three-segment mini-capsule picker matching the menu's capsule idiom.

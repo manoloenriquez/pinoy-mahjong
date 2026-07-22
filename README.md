@@ -60,9 +60,17 @@ Toggle **Coach** on the main menu. A fully offline, deterministic advisor (`Mahj
 - The board fills the whole screen on every device; `GameScene.bs` scales tiles, layout offsets, and label fonts with screen size — down on small phones (≈0.96× on a 16e), ≈1× on current iPhones, up to ≈1.4× on an 11″ iPad — bounded by the 17-tile hand row. Oversized hands (kangs) fan with overlapping tiles instead of clipping.
 - When a bot's higher-priority claim beats yours, a toast explains it ("Marlon's Pung beat your Chow"); a kang that promotes your exposed pung is labeled "Upgrade to Kang".
 
+## Local multiplayer
+
+- **Host** / **Join** on the main menu play over MultipeerConnectivity (same Wi-Fi/Bluetooth, no accounts). 1–4 humans; the host taps Start whenever — **bots fill every empty seat** at the host's difficulty. Each device renders its own seat at the bottom.
+- Architecture: authoritative host + deterministic action replication. The host owns the canonical `GameState`, runs the bots, and vets every move through the `Reducer`; peers send `propose(action)` for their own seat and every device replays the host's `commit`s through its local engine — the shared seed makes states bit-identical, so only Actions travel. Each commit carries a state checksum; a mismatch or gap triggers an automatic full-state resync.
+- Wire protocol lives in the UI/network-free `MahjongNet` package target (`NetMessage`/`MessageCodec`/`CommitLog`); the MC session + lobby live in `PinoyMahjong/Multiplayer/`. `LoopbackTransport` runs a host+peer pair in-process — `PinoyMahjongTests` plays full networked hands with it.
+- Disconnects: a dropped player's seat converts to a bot mid-hand (banner on every device); if the host leaves, peers get an alert and return to the menu.
+- v1 limitations (by design): full-state replication (a debugged device could peek at hands), no rejoin/host migration, backgrounding = disconnect, multiplayer sessions aren't saved/resumable, coach disabled.
+
 ## Notes
 
 - All rules live in `MahjongCore` and read from `RuleSet` data; ship preset is `RuleSet.standard` (joker off). The AI and UI never re-derive rules — they ask `Reducer.legalActions`/`legalClaims`.
 - Tile art is generated at runtime and keyed by tile identity (`tile_5B` etc.); drop images with those names into the asset catalog to replace it without code changes.
-- Save file: `Application Support/PinoyMahjong/session.json`, rewritten after every committed action; delete it to reset.
-- Out of scope for v1 (by design): multiplayer, jokers/wilds, siete pares, rules-selection UI, monetization, 13/16-flower ambitions, jai-alái pot, dice-doubles.
+- Save file: `Application Support/PinoyMahjong/session.json`, rewritten after every committed action (solo games only); delete it to reset.
+- Out of scope for v1 (by design): jokers/wilds, siete pares, rules-selection UI, monetization, 13/16-flower ambitions, jai-alái pot, dice-doubles. Multiplayer shipped post-v1 as local-network only (no internet play).

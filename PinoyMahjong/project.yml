@@ -7,7 +7,31 @@ options:
 packages:
   MahjongKit:
     path: ../MahjongKit
+schemes:
+  PinoyMahjong:
+    build:
+      targets:
+        PinoyMahjong: all
+        PinoyMahjongTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - PinoyMahjongTests
 targets:
+  PinoyMahjongTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+    dependencies:
+      - target: PinoyMahjong
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        GENERATE_INFOPLIST_FILE: true
   PinoyMahjong:
     type: application
     platform: iOS
@@ -16,12 +40,24 @@ targets:
       - ViewModel
       - Scene
       - Views
+      - Multiplayer
       - Assets.xcassets
     dependencies:
       - package: MahjongKit
         product: MahjongCore
       - package: MahjongKit
         product: MahjongAI
+      - package: MahjongKit
+        product: MahjongNet
+    # NSBonjourServices is an array — no INFOPLIST_KEY_ build setting exists
+    # for it, so these two keys live in a real (generated) Info.plist that
+    # Xcode merges with the GENERATE_INFOPLIST_FILE keys below. The service
+    # names must match MultipeerTransport.serviceType.
+    info:
+      path: Info.plist
+      properties:
+        NSLocalNetworkUsageDescription: "Pinoy Mahjong uses the local network to find nearby players and play together."
+        NSBonjourServices: [_pnymahjong._tcp, _pnymahjong._udp]
     settings:
       base:
         SWIFT_VERSION: "6.0"

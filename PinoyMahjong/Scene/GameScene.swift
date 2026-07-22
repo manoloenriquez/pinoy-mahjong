@@ -37,7 +37,10 @@ final class GameScene: SKScene {
     /// consecutive bot turns can't stack overlapping labels.
     private var actionLabel: SKNode?
 
-    private let humanSeat: Seat = .east
+    /// The seat this device's player occupies — rendered at the bottom, with
+    /// the other seats rotated around it. Set once at scene wiring; east for
+    /// solo games, the assigned seat in multiplayer.
+    var localSeat: Seat = .east
 
     // Layer per concern so sync can rebuild each cheaply.
     private let feltLayer = SKNode()
@@ -216,7 +219,7 @@ final class GameScene: SKScene {
         let h = size.height
         let c = CGPoint(x: w / 2, y: h / 2)
         let s = bs // every offset is edge- or center-relative, scaled uniformly
-        let offset = seat.distance(after: humanSeat) // 0 bottom, 1 right, 2 top, 3 left
+        let offset = seat.distance(after: localSeat) // 0 bottom, 1 right, 2 top, 3 left
         switch offset {
         case 0:
             return SeatFrame(
@@ -389,7 +392,7 @@ final class GameScene: SKScene {
         switch event {
         case .drew(let seat, let tile):
             let f = frame(for: seat)
-            let isHuman = seat == humanSeat
+            let isHuman = seat == localSeat
             let sprite = tileSprite(tile, size: isHuman ? humanTileSize : backTileSize, faceUp: isHuman)
             sprite.position = center
             sprite.zRotation = f.rotation
@@ -492,7 +495,7 @@ final class GameScene: SKScene {
             effectsLayer.addChild(sprite)
             sprite.run(.sequence([
                 .group([
-                    .moveBy(x: 0, y: seat == humanSeat ? 60 : -40, duration: 0.4),
+                    .moveBy(x: 0, y: seat == localSeat ? 60 : -40, duration: 0.4),
                     .scale(to: 1.5, duration: 0.4),
                 ]),
                 .fadeOut(withDuration: 0.2),
@@ -592,7 +595,7 @@ final class GameScene: SKScene {
             spark.run(.sequence([
                 .wait(forDuration: Double(index) * 0.02),
                 .group([
-                    .moveBy(x: dx, y: seat == humanSeat ? dy : -dy, duration: 0.9),
+                    .moveBy(x: dx, y: seat == localSeat ? dy : -dy, duration: 0.9),
                     .fadeOut(withDuration: 0.9),
                 ]),
                 .removeFromParent(),
@@ -619,7 +622,7 @@ final class GameScene: SKScene {
         let f = frame(for: seat)
         let player = state[seat]
 
-        if seat == humanSeat {
+        if seat == localSeat {
             // Display-ordered by the user's sort mode; re-applied on every
             // render so draws/claims/flower replacements never drift out of
             // order. The just-drawn tile sits apart after a gap on the right
@@ -695,7 +698,7 @@ final class GameScene: SKScene {
             humanTileSize.width + 3,
             tiles.count > 1 ? available / CGFloat(tiles.count - 1) : humanTileSize.width + 3
         )
-        let start = frame(for: humanSeat).handCenter.x - (step * CGFloat(tiles.count - 1) + gap) / 2
+        let start = frame(for: localSeat).handCenter.x - (step * CGFloat(tiles.count - 1) + gap) / 2
         return tiles.enumerated().map { index, tile in
             let extra = (separated != nil && index == tiles.count - 1) ? gap : 0
             return (tile, start + step * CGFloat(index) + extra)

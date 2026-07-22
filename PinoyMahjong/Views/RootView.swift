@@ -4,16 +4,26 @@ import MahjongCore
 
 struct RootView: View {
     @State private var viewModel = GameViewModel()
+    @State private var lobby: LobbyViewModel?
 
     var body: some View {
         ZStack {
             if viewModel.state == nil {
-                MainMenuView(viewModel: viewModel)
+                if let lobby {
+                    LobbyView(lobby: lobby, gameViewModel: viewModel) {
+                        self.lobby = nil
+                    }
+                    .transition(.opacity)
+                } else {
+                    MainMenuView(viewModel: viewModel) { mode in
+                        openLobby(mode)
+                    }
                     .transition(.opacity)
                     // Warm the SpriteKit/Metal pipeline and the tile-texture
                     // cache while the player reads the menu, so New Game goes
                     // straight to the deal instead of a cold-start stall.
                     .background(WarmupView())
+                }
             } else {
                 GameContainerView(viewModel: viewModel)
                     .transition(.opacity)
@@ -22,6 +32,15 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.3), value: viewModel.state == nil)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
+    }
+
+    private func openLobby(_ mode: LobbyViewModel.Mode) {
+        let lobby = LobbyViewModel(mode: mode)
+        lobby.onStartGame = { config, transport, isHost in
+            viewModel.startMultiplayerGame(config: config, transport: transport, isHost: isHost)
+            self.lobby = nil
+        }
+        self.lobby = lobby
     }
 }
 
@@ -46,15 +65,36 @@ private struct WarmupView: View {
     }
 }
 
-/// Display names for the fixed seating: the human is always east, rendered at
-/// the bottom of the board.
+/// Display names for the current game's seating. Solo games use the default
+/// arrangement (the local player east, bots elsewhere); multiplayer games
+/// reconfigure per session with peer display names. MainActor-confined — one
+/// game at a time, display-only, never authoritative.
+@MainActor
 enum SeatNames {
-    static func name(for seat: Seat) -> String {
-        switch seat {
-        case .east: "You"
-        case .south: "Marlon"
-        case .west: "Nena"
-        case .north: "Turing"
+    /// Bot names assigned in seat order after the local player.
+    static let botPool = ["Marlon", "Nena", "Turing"]
+
+    private(set) static var localSeat: Seat = .east
+    private(set) static var names: [Seat: String] = SeatNames.defaultNames(localSeat: .east)
+
+    static func configure(localSeat: Seat, names: [Seat: String]) {
+        self.localSeat = localSeat
+        self.names = names
+    }
+
+    /// The solo arrangement: "You" at the local seat, bots around the table.
+    static func defaultNames(localSeat: Seat) -> [Seat: String] {
+        var names: [Seat: String] = [localSeat: "You"]
+        var pool = botPool.makeIterator()
+        var seat = localSeat.next
+        while seat != localSeat {
+            names[seat] = pool.next() ?? "Bot"
+            seat = seat.next
         }
+        return names
+    }
+
+    static func name(for seat: Seat) -> String {
+        names[seat] ?? "—"
     }
 }

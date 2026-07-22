@@ -132,9 +132,10 @@ enum CoachPhrases {
 /// Sentence builder for the transient action labels ("Marlon discards
 /// 5 Balls", "You pung 3 Characters"). One place for wording and for the
 /// You/they verb agreement.
+@MainActor
 enum ActionPhrases {
     private static func verb(_ base: String, seat: Seat) -> String {
-        seat == .east ? base : base + "s"
+        seat == SeatNames.localSeat ? base : base + "s"
     }
 
     static func discards(seat: Seat, tile: Tile) -> String {

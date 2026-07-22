@@ -9,7 +9,7 @@ struct WinSheetView: View {
         VStack(spacing: 18) {
             switch outcome {
             case .won(let seat, let score, _):
-                Text(seat == .east ? "You win! 🎉" : "\(SeatNames.name(for: seat)) wins")
+                Text(seat == viewModel.localSeat ? "You win! 🎉" : "\(SeatNames.name(for: seat)) wins")
                     .font(.largeTitle.bold())
 
                 VStack(spacing: 8) {
@@ -50,20 +50,33 @@ struct WinSheetView: View {
                 Button {
                     viewModel.quitToMenu()
                 } label: {
-                    Text("Menu")
+                    Text(viewModel.isHost ? "End Game" : "Menu")
                         .frame(width: 110)
                         .padding(.vertical, 12)
                         .background(.gray.opacity(0.25), in: Capsule())
                 }
-                Button {
-                    viewModel.startNextHand()
-                } label: {
-                    Text("Next Hand")
-                        .bold()
-                        .frame(width: 140)
-                        .padding(.vertical, 12)
-                        .background(Color(red: 0.95, green: 0.75, blue: 0.25), in: Capsule())
-                        .foregroundStyle(.black)
+                if viewModel.isPeer {
+                    // Only the host deals the next hand; this sheet dismisses
+                    // itself when the `.nextHand` message lands.
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .scaleEffect(0.8)
+                        Text("Waiting for host…")
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(width: 160)
+                    .padding(.vertical, 12)
+                } else {
+                    Button {
+                        viewModel.startNextHand()
+                    } label: {
+                        Text("Next Hand")
+                            .bold()
+                            .frame(width: 140)
+                            .padding(.vertical, 12)
+                            .background(Color(red: 0.95, green: 0.75, blue: 0.25), in: Capsule())
+                            .foregroundStyle(.black)
+                    }
                 }
             }
             .padding(.top, 6)

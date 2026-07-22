@@ -1,0 +1,194 @@
+import Foundation
+import Observation
+import MahjongCore
+import MahjongNet
+
+/// Pre-game multiplayer state: hosting (advertise, collect joiners, start) or
+/// joining (browse, connect, wait for the host's start). Owns the transport
+/// until the game begins, then hands it to the GameViewModel.
+@MainActor
+@Observable
+final class LobbyViewModel {
+    enum Mode {
+        case host
+        case join
+    }
+
+    enum JoinStage: Equatable {
+        case browsing
+        case connecting(hostID: String)
+        case waiting          // connected; roster flows, host will start
+    }
+
+    let mode: Mode
+    private(set) var roster: [LobbyPlayer] = []
+    /// Joiner-only: discovered hosts as (peerID, clean display name).
+    private(set) var foundHosts: [(id: String, name: String)] = []
+    private(set) var joinStage: JoinStage = .browsing
+    private(set) var errorMessage: String?
+
+    /// Fires when the game starts (host tapped Start / start message arrived).
+    /// The receiver takes ownership of the transport.
+    var onStartGame: ((GameConfig, MultipeerTransport, _ isHost: Bool) -> Void)?
+
+    private let transport: MultipeerTransport
+    /// Joiners in join order — determines seat assignment (south, west,
+    /// north). The host is always east.
+    private var joiners: [(id: String, name: String)] = []
+    private var started = false
+
+    var localPlayerName: String {
+        transport.displayName
+    }
+
+    var localPeerID: String {
+        transport.localPeerID
+    }
+
+    init(mode: Mode) {
+        self.mode = mode
+        self.transport = MultipeerTransport(mode: mode == .host ? .host : .joiner)
+        wireTransport()
+        if mode == .host {
+            rebuildRoster()
+        }
+        transport.start()
+    }
+
+    /// Tear down without starting a game (user backed out).
+    func cancel() {
+        transport.disconnect()
+    }
+
+    // MARK: - Host
+
+    private static let joinerSeats: [Seat] = [.south, .west, .north]
+
+    private func rebuildRoster() {
+        var roster = [LobbyPlayer(id: transport.localPeerID, name: localPlayerName, seat: .east)]
+        for (index, joiner) in joiners.enumerated() {
+            roster.append(LobbyPlayer(id: joiner.id, name: joiner.name, seat: Self.joinerSeats[index]))
+        }
+        self.roster = roster
+        transport.broadcast(.roster(roster))
+    }
+
+    /// Start with however many humans are here — bots fill every empty seat.
+    func startGame(difficulty: Difficulty) {
+        guard mode == .host, !started else { return }
+        started = true
+        var seats: [Seat: SeatAssignment] = [:]
+        for player in roster {
+            seats[player.seat] = .peer(id: player.id, name: player.name)
+        }
+        var botNames = SeatNames.botPool.makeIterator()
+        for seat in Seat.allCases where seats[seat] == nil {
+            seats[seat] = .bot(name: botNames.next() ?? "Bot")
+        }
+        let config = GameConfig(
+            seed: UInt64.random(in: .min ... .max),
+            difficultyRaw: difficulty.rawValue,
+            seats: seats
+        )
+        transport.stopDiscovery()
+        transport.broadcast(.start(config))
+        onStartGame?(config, transport, true)
+    }
+
+    // MARK: - Joiner
+
+    func join(hostID: String) {
+        guard mode == .join, joinStage == .browsing else { return }
+        joinStage = .connecting(hostID: hostID)
+        errorMessage = nil
+        transport.invite(hostID)
+    }
+
+    // MARK: - Transport wiring
+
+    private func wireTransport() {
+        transport.onMessage = { [weak self] peerID, message in
+            self?.handle(message, from: peerID)
+        }
+        transport.onPeerChange = { [weak self] peerID, connected in
+            self?.handlePeerChange(peerID, connected: connected)
+        }
+        transport.onFoundHost = { [weak self] hostID in
+            guard let self, self.mode == .join else { return }
+            if !self.foundHosts.contains(where: { $0.id == hostID }) {
+                self.foundHosts.append((id: hostID, name: Self.cleanName(hostID)))
+            }
+        }
+        transport.onLostHost = { [weak self] hostID in
+            self?.foundHosts.removeAll { $0.id == hostID }
+        }
+    }
+
+    /// MCPeerID names carry a uniqueness suffix ("Kap's iPhone#3f2a") — show
+    /// the clean part until `hello`/roster supplies the real name.
+    private static func cleanName(_ peerID: String) -> String {
+        peerID.split(separator: "#").dropLast().joined(separator: "#").ifEmpty(peerID)
+    }
+
+    private func handle(_ message: NetMessage, from peerID: String) {
+        switch (mode, message) {
+        case (.host, .hello(let name, let version)):
+            guard version == MessageCodec.protocolVersion else {
+                transport.send(.gameEnded(reason: "Different app versions — update Pinoy Mahjong on both devices."), to: peerID)
+                return
+            }
+            guard !started, joiners.count < Self.joinerSeats.count, !joiners.contains(where: { $0.id == peerID }) else {
+                transport.send(.gameEnded(reason: "This table is full."), to: peerID)
+                return
+            }
+            joiners.append((id: peerID, name: name))
+            rebuildRoster()
+
+        case (.join, .roster(let roster)):
+            self.roster = roster
+            joinStage = .waiting
+
+        case (.join, .start(let config)):
+            guard !started else { return }
+            started = true
+            transport.stopDiscovery()
+            onStartGame?(config, transport, false)
+
+        case (.join, .gameEnded(let reason)):
+            errorMessage = reason
+            joinStage = .browsing
+
+        default:
+            break
+        }
+    }
+
+    private func handlePeerChange(_ peerID: String, connected: Bool) {
+        guard !started else { return }
+        switch mode {
+        case .host:
+            if !connected, joiners.contains(where: { $0.id == peerID }) {
+                joiners.removeAll { $0.id == peerID }
+                rebuildRoster()
+            }
+        case .join:
+            if connected {
+                // Connected to the host: introduce ourselves.
+                transport.send(.hello(displayName: localPlayerName, protocolVersion: MessageCodec.protocolVersion), to: peerID)
+            } else if case .connecting = joinStage {
+                errorMessage = "Couldn't connect. Try again."
+                joinStage = .browsing
+            } else if joinStage == .waiting {
+                errorMessage = "The host left."
+                roster = []
+                joinStage = .browsing
+            }
+        }
+    }
+}
+
+private extension String {
+    func ifEmpty(_ fallback: String) -> String {
+        isEmpty ? fallback : self
+    }
+}
