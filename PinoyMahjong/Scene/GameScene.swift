@@ -173,12 +173,14 @@ final class GameScene: SKScene {
         }
     }
 
-    /// Board scale: 1 on iPhone-class screens, up to 1.6 on iPad — bounded by
-    /// the width the 17-tile hand row needs and by the design height. Every
-    /// tile size, layout offset, and label font multiplies by this so the
-    /// board fills the whole screen with proportionally bigger elements.
+    /// Board scale: ~1 on current iPhones, below 1 on smaller phones (so the
+    /// 17-tile hand always fits — no floor), up to 1.6 on iPad. The 880×400
+    /// reference is deliberately a touch larger than the 852×393 design so
+    /// iPhone-class screens land at ≈0.99 and keep breathing room at the
+    /// bezels. Every tile size, layout offset, and label font multiplies by
+    /// this.
     private var bs: CGFloat {
-        max(1, min(min(size.width / 852, size.height / 393), 1.6))
+        min(min(size.width / 880, size.height / 400), 1.6)
     }
 
     private func drawFelt() {
@@ -664,7 +666,10 @@ final class GameScene: SKScene {
     /// Display order + x-position for each tile in the human's hand row: the
     /// sorted hand, then (if held) the just-drawn tile after a gap. One
     /// instance is pulled by identity, so a duplicate of the drawn tile still
-    /// sorts normally.
+    /// sorts normally. When the row would overrun the screen (kang hands hold
+    /// 18+ tiles), the step shrinks so tiles overlap like a fanned hand — the
+    /// top-left corner indices stay readable — instead of clipping at the
+    /// bezels.
     private func humanHandLayout(_ player: Player) -> [(tile: Tile, x: CGFloat)] {
         var concealed = player.concealed
         var separated: Tile?
@@ -673,8 +678,12 @@ final class GameScene: SKScene {
             separated = drawn
         }
         let tiles = HandSort.order(concealed, mode: sortMode) + (separated.map { [$0] } ?? [])
-        let step = humanTileSize.width + 3
         let gap: CGFloat = separated != nil ? drawnTileGap : 0
+        let available = size.width - 32 * bs - gap - humanTileSize.width
+        let step = min(
+            humanTileSize.width + 3,
+            tiles.count > 1 ? available / CGFloat(tiles.count - 1) : humanTileSize.width + 3
+        )
         let start = frame(for: humanSeat).handCenter.x - (step * CGFloat(tiles.count - 1) + gap) / 2
         return tiles.enumerated().map { index, tile in
             let extra = (separated != nil && index == tiles.count - 1) ? gap : 0

@@ -52,7 +52,7 @@ Toggle **Coach** on the main menu. A fully offline, deterministic advisor (`Mahj
 ## Zoom & devices
 
 - Pinch to zoom the board (anchored at the pinch), two-finger drag to pan while zoomed, double-tap open felt to snap back. Double-tap on a hand tile stays the select-and-discard gesture.
-- The board fills the whole screen on every device; `GameScene.bs` scales tiles, layout offsets, and label fonts up on larger screens (≈1.4× on an 11″ iPad), bounded by the 17-tile hand row.
+- The board fills the whole screen on every device; `GameScene.bs` scales tiles, layout offsets, and label fonts with screen size — down on small phones (≈0.96× on a 16e), ≈1× on current iPhones, up to ≈1.4× on an 11″ iPad — bounded by the 17-tile hand row. Oversized hands (kangs) fan with overlapping tiles instead of clipping.
 - When a bot's higher-priority claim beats yours, a toast explains it ("Marlon's Pung beat your Chow"); a kang that promotes your exposed pung is labeled "Upgrade to Kang".
 
 ## Notes

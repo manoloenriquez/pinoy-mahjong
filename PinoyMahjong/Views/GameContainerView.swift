@@ -11,9 +11,9 @@ struct GameContainerView: View {
     var body: some View {
         GeometryReader { proxy in
             // Full-screen board: the scene resizes to the view and scales its
-            // elements up on larger screens. The chrome mirrors the scene's
-            // board-scale formula so its controls track the bigger tiles.
-            let boardScale = max(1, min(min(proxy.size.width / 852, proxy.size.height / 393), 1.6))
+            // elements with screen size (down on small phones, up on iPad).
+            // Must mirror GameScene.bs exactly so the chrome tracks the tiles.
+            let boardScale = min(min(proxy.size.width / 880, proxy.size.height / 400), 1.6)
 
             ZStack {
                 SpriteView(scene: scene)
