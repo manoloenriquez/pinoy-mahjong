@@ -29,23 +29,7 @@ struct GameContainerView: View {
                     }
 
                 overlayChrome(boardScale: boardScale)
-
-                if viewModel.coachEnabled, let advice = viewModel.coachAdvice {
-                    VStack {
-                        Spacer()
-                        HStack {
-                            CoachView(advice: advice, tip: viewModel.coachTip)
-                                .transition(.move(edge: .leading).combined(with: .opacity))
-                            Spacer()
-                        }
-                    }
-                    .padding(.leading, 16)
-                    // Sit above the claim prompt when one is open so the
-                    // coach never covers the buttons it's advising about.
-                    .padding(.bottom, (viewModel.claimPrompt != nil ? 195 : 112) * boardScale)
-                }
             }
-            .animation(.spring(duration: 0.25), value: viewModel.coachAdvice)
         }
         .background(Color(red: 0.09, green: 0.30, blue: 0.22).ignoresSafeArea())
         .sensoryFeedback(.impact(weight: .light), trigger: viewModel.discardHaptic)
@@ -166,6 +150,21 @@ struct GameContainerView: View {
 
             Spacer()
 
+            // The coach panel sits ABOVE the bottom controls in the layout
+            // flow, so it can never cover the Win/Kang/Discard buttons it's
+            // advising about — no overlap regardless of button count or screen
+            // size. The Spacer above absorbs its height, so showing/hiding the
+            // coach never shifts the action bar.
+            if viewModel.coachEnabled, let advice = viewModel.coachAdvice {
+                HStack {
+                    CoachView(advice: advice, tip: viewModel.coachTip)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                    Spacer()
+                }
+                .padding(.leading, 16)
+                .padding(.bottom, 8)
+            }
+
             if let prompt = viewModel.claimPrompt {
                 ClaimPromptView(prompt: prompt, viewModel: viewModel)
                     .padding(.bottom, 108 * boardScale)
@@ -177,6 +176,7 @@ struct GameContainerView: View {
         .animation(.spring(duration: 0.3), value: viewModel.claimPrompt?.id)
         .animation(.spring(duration: 0.25), value: showsDiscardLog)
         .animation(.spring(duration: 0.25), value: viewModel.claimLostNotice)
+        .animation(.spring(duration: 0.25), value: viewModel.coachAdvice)
     }
 
     private func humanActionBar(boardScale: CGFloat) -> some View {
