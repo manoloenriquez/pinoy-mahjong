@@ -1,4 +1,5 @@
 import SpriteKit
+import UIKit
 import MahjongCore
 
 /// Pure renderer for the board. Holds NO authoritative game state — the view
@@ -25,7 +26,7 @@ final class GameScene: SKScene {
     private var drawnTile: Tile?
 
     /// Extra space between the sorted hand and the separated drawn tile.
-    private let drawnTileGap: CGFloat = 14
+    private var drawnTileGap: CGFloat { 14 * bs }
 
     /// The one active transient action label — replaced, never queued, so fast
     /// consecutive bot turns can't stack overlapping labels.
@@ -41,10 +42,24 @@ final class GameScene: SKScene {
     private let infoLayer = SKNode()
     private let effectsLayer = SKNode()
 
+    // Board zoom is camera-only: layout and touch mapping stay in the fixed
+    // design space, and `touch.location(in: self)` already accounts for the
+    // camera. Scale < 1 means zoomed in; 1 is the full board.
+    private let boardCamera = SKCameraNode()
+    private var pinchStartScale: CGFloat = 1
+    private var gesturesInstalled = false
+    private let minCameraScale: CGFloat = 0.55
+
     // MARK: - Scene lifecycle
 
     override func didMove(to view: SKView) {
         backgroundColor = SKColor(red: 0.09, green: 0.30, blue: 0.22, alpha: 1)
+        // Fixed design space + aspectFit: on iPad the whole board (and its
+        // tiles) scales up to fit the wider screen; letterbox bars blend with
+        // the felt background color.
+        // Full-screen board on every device: the scene tracks the view size
+        // and `bs` scales tiles/layout up on larger screens instead of
+        // letterboxing the iPhone proportions.
         scaleMode = .resizeFill
         addChild(feltLayer)
         for layer in handLayers + meldLayers + riverLayers {
@@ -52,18 +67,117 @@ final class GameScene: SKScene {
         }
         addChild(infoLayer)
         addChild(effectsLayer)
+        if camera == nil {
+            boardCamera.position = CGPoint(x: size.width / 2, y: size.height / 2)
+            addChild(boardCamera)
+            camera = boardCamera
+        }
+        installGestures(on: view)
         drawFelt()
         if let lastRendered {
             render(lastRendered)
         }
     }
 
+    // MARK: - Zoom gestures
+
+    private func installGestures(on view: SKView) {
+        guard !gesturesInstalled else { return }
+        gesturesInstalled = true
+
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
+        view.addGestureRecognizer(pinch)
+
+        // Two-finger pan only — one finger stays reserved for tile taps.
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.minimumNumberOfTouches = 2
+        view.addGestureRecognizer(pan)
+
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        // Tile taps are handled in touchesBegan; never swallow them.
+        doubleTap.cancelsTouchesInView = false
+        view.addGestureRecognizer(doubleTap)
+    }
+
+    @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
+        guard let view = view else { return }
+        switch gesture.state {
+        case .began:
+            pinchStartScale = boardCamera.xScale
+        case .changed, .ended:
+            let newScale = min(max(pinchStartScale / max(gesture.scale, 0.01), minCameraScale), 1.0)
+            // Rescale around the pinch point: convert it before and after the
+            // scale change and shift the camera by the drift.
+            let anchor = gesture.location(in: view)
+            let before = convertPoint(fromView: anchor)
+            boardCamera.setScale(newScale)
+            let after = convertPoint(fromView: anchor)
+            boardCamera.position.x += before.x - after.x
+            boardCamera.position.y += before.y - after.y
+            clampCamera()
+        default:
+            break
+        }
+    }
+
+    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        guard let view = view, boardCamera.xScale < 0.999 else { return }
+        let translation = gesture.translation(in: view)
+        gesture.setTranslation(.zero, in: view)
+        // Convert the view-space translation through the scene mapping so it
+        // is exact under aspectFit and any camera scale.
+        let location = gesture.location(in: view)
+        let previous = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+        let delta = CGPoint(
+            x: convertPoint(fromView: location).x - convertPoint(fromView: previous).x,
+            y: convertPoint(fromView: location).y - convertPoint(fromView: previous).y
+        )
+        boardCamera.position.x -= delta.x
+        boardCamera.position.y -= delta.y
+        clampCamera()
+    }
+
+    @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+        guard let view = view else { return }
+        let scenePoint = convertPoint(fromView: gesture.location(in: view))
+        // Double-tap on a hand tile is the select-and-discard gesture — the
+        // zoom reset only claims double-taps on open felt.
+        guard !nodes(at: scenePoint).contains(where: { $0.name?.hasPrefix("human_") == true }) else { return }
+        let reset = SKAction.group([
+            .scale(to: 1.0, duration: 0.22),
+            .move(to: CGPoint(x: size.width / 2, y: size.height / 2), duration: 0.22),
+        ])
+        reset.timingMode = .easeOut
+        boardCamera.run(reset)
+    }
+
+    /// Keeps the zoomed viewport inside the board; at scale 1 this pins the
+    /// camera to dead center.
+    private func clampCamera() {
+        let halfVisibleW = size.width * boardCamera.xScale / 2
+        let halfVisibleH = size.height * boardCamera.yScale / 2
+        boardCamera.position.x = min(max(boardCamera.position.x, halfVisibleW), size.width - halfVisibleW)
+        boardCamera.position.y = min(max(boardCamera.position.y, halfVisibleH), size.height - halfVisibleH)
+    }
+
     override func didChangeSize(_ oldSize: CGSize) {
         guard scene?.view != nil else { return }
+        // Zoom anchors are meaningless across a resize — snap to full board.
+        boardCamera.setScale(1)
+        boardCamera.position = CGPoint(x: size.width / 2, y: size.height / 2)
         drawFelt()
         if let lastRendered {
             render(lastRendered)
         }
+    }
+
+    /// Board scale: 1 on iPhone-class screens, up to 1.6 on iPad — bounded by
+    /// the width the 17-tile hand row needs and by the design height. Every
+    /// tile size, layout offset, and label font multiplies by this so the
+    /// board fills the whole screen with proportionally bigger elements.
+    private var bs: CGFloat {
+        max(1, min(min(size.width / 852, size.height / 393), 1.6))
     }
 
     private func drawFelt() {
@@ -94,16 +208,17 @@ final class GameScene: SKScene {
         let w = size.width
         let h = size.height
         let c = CGPoint(x: w / 2, y: h / 2)
+        let s = bs // every offset is edge- or center-relative, scaled uniformly
         let offset = seat.distance(after: humanSeat) // 0 bottom, 1 right, 2 top, 3 left
         switch offset {
         case 0:
             return SeatFrame(
-                handCenter: CGPoint(x: c.x, y: 46),
-                meldCenter: CGPoint(x: w - 150, y: 112),
-                riverOrigin: CGPoint(x: c.x - 90, y: c.y - 64),
+                handCenter: CGPoint(x: c.x, y: 46 * s),
+                meldCenter: CGPoint(x: w - 150 * s, y: 112 * s),
+                riverOrigin: CGPoint(x: c.x - 90 * s, y: c.y - 64 * s),
                 rotation: 0,
-                badgePosition: CGPoint(x: 44, y: 124),
-                flowerOffset: CGVector(dx: 42, dy: 0)
+                badgePosition: CGPoint(x: 44 * s, y: 124 * s),
+                flowerOffset: CGVector(dx: 42 * s, dy: 0)
             )
         case 1:
             // River origin sits at c.y - 20, not symmetric with the left seat:
@@ -111,42 +226,42 @@ final class GameScene: SKScene {
             // (393 pt) landscape screens anything below that collides with the
             // human's 58 pt-tall hand row. Verified: col 0 must clear y ≈ 75.
             return SeatFrame(
-                handCenter: CGPoint(x: w - 26, y: c.y),
+                handCenter: CGPoint(x: w - 26 * s, y: c.y),
                 // Meld column grows upward from here; starting below c.y - 95
                 // would clip the right end of a full 17-tile human hand.
-                meldCenter: CGPoint(x: w - 66, y: c.y - 95),
-                riverOrigin: CGPoint(x: c.x + 108, y: c.y - 20),
+                meldCenter: CGPoint(x: w - 66 * s, y: c.y - 95 * s),
+                riverOrigin: CGPoint(x: c.x + 108 * s, y: c.y - 20 * s),
                 rotation: .pi / 2,
-                badgePosition: CGPoint(x: w - 60, y: 158),
-                flowerOffset: CGVector(dx: 0, dy: -20)
+                badgePosition: CGPoint(x: w - 60 * s, y: 158 * s),
+                flowerOffset: CGVector(dx: 0, dy: -20 * s)
             )
         case 2:
             // Nudged away from center so the right seat's raised river keeps
             // clearance from this seat's row 0 late in a hand.
             return SeatFrame(
-                handCenter: CGPoint(x: c.x, y: h - 26),
-                meldCenter: CGPoint(x: 150, y: h - 70),
-                riverOrigin: CGPoint(x: c.x + 90, y: c.y + 72),
+                handCenter: CGPoint(x: c.x, y: h - 26 * s),
+                meldCenter: CGPoint(x: 150 * s, y: h - 70 * s),
+                riverOrigin: CGPoint(x: c.x + 90 * s, y: c.y + 72 * s),
                 rotation: .pi,
-                badgePosition: CGPoint(x: c.x + 210, y: h - 44),
-                flowerOffset: CGVector(dx: 46, dy: 0)
+                badgePosition: CGPoint(x: c.x + 210 * s, y: h - 44 * s),
+                flowerOffset: CGVector(dx: 46 * s, dy: 0)
             )
         default:
             return SeatFrame(
-                handCenter: CGPoint(x: 26, y: c.y),
-                meldCenter: CGPoint(x: 66, y: c.y + 130),
-                riverOrigin: CGPoint(x: c.x - 108, y: c.y + 56),
+                handCenter: CGPoint(x: 26 * s, y: c.y),
+                meldCenter: CGPoint(x: 66 * s, y: c.y + 130 * s),
+                riverOrigin: CGPoint(x: c.x - 108 * s, y: c.y + 56 * s),
                 rotation: -.pi / 2,
-                badgePosition: CGPoint(x: 116, y: h - 44),
-                flowerOffset: CGVector(dx: 46, dy: 0)
+                badgePosition: CGPoint(x: 116 * s, y: h - 44 * s),
+                flowerOffset: CGVector(dx: 46 * s, dy: 0)
             )
         }
     }
 
-    private var humanTileSize: CGSize { CGSize(width: 44, height: 58) }
-    private var backTileSize: CGSize { CGSize(width: 17, height: 23) }
-    private var riverTileSize: CGSize { CGSize(width: 25, height: 33) }
-    private var meldTileSize: CGSize { CGSize(width: 27, height: 36) }
+    private var humanTileSize: CGSize { CGSize(width: 44 * bs, height: 58 * bs) }
+    private var backTileSize: CGSize { CGSize(width: 17 * bs, height: 23 * bs) }
+    private var riverTileSize: CGSize { CGSize(width: 25 * bs, height: 33 * bs) }
+    private var meldTileSize: CGSize { CGSize(width: 27 * bs, height: 36 * bs) }
 
     private func tileSprite(_ tile: Tile, size: CGSize, faceUp: Bool = true) -> SKSpriteNode {
         let sprite = SKSpriteNode(texture: faceUp ? TileArt.face(for: tile) : TileArt.back)
@@ -312,7 +427,7 @@ final class GameScene: SKScene {
                 x: slot.x + (center.x - slot.x) * 0.35,
                 y: slot.y + (center.y - slot.y) * 0.35
             )
-            let stageSize = CGSize(width: 40, height: 53)
+            let stageSize = CGSize(width: 40 * bs, height: 53 * bs)
             let sprite = tileSprite(tile, size: stageSize)
             sprite.position = f.handCenter
             sprite.zRotation = 0 // upright while staged, whatever the seat
@@ -376,7 +491,7 @@ final class GameScene: SKScene {
         case .wallExhausted:
             let label = SKLabelNode(text: "Wall exhausted — draw")
             label.fontName = "AvenirNext-Bold"
-            label.fontSize = 24
+            label.fontSize = 24 * bs
             label.fontColor = .white
             label.position = center
             label.alpha = 0
@@ -400,13 +515,13 @@ final class GameScene: SKScene {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let label = SKLabelNode(text: text)
         label.fontName = "AvenirNext-DemiBold"
-        label.fontSize = 13
+        label.fontSize = 13 * bs
         label.fontColor = .white
         label.verticalAlignmentMode = .center
 
-        let miniSize = CGSize(width: 19, height: 25)
+        let miniSize = CGSize(width: 19 * bs, height: 25 * bs)
         let miniSpacing: CGFloat = tile != nil ? miniSize.width + 6 : 0
-        let padding = CGSize(width: 20, height: 12)
+        let padding = CGSize(width: 20 * bs, height: 12 * bs)
         let contentWidth = label.frame.width + miniSpacing + padding.width
         let contentHeight = max(label.frame.height + padding.height, tile != nil ? miniSize.height + 8 : 0)
         let background = SKShapeNode(
@@ -633,16 +748,16 @@ final class GameScene: SKScene {
         let windNames: [Seat: String] = [.east: "East", .south: "South", .west: "West", .north: "North"]
         let roundLabel = SKLabelNode(text: "\(windNames[state.roundWind] ?? "") Round")
         roundLabel.fontName = "AvenirNext-Bold"
-        roundLabel.fontSize = 15
+        roundLabel.fontSize = 15 * bs
         roundLabel.fontColor = SKColor(white: 1, alpha: 0.85)
-        roundLabel.position = CGPoint(x: center.x, y: center.y + 14)
+        roundLabel.position = CGPoint(x: center.x, y: center.y + 14 * bs)
         infoLayer.addChild(roundLabel)
 
         let wallLabel = SKLabelNode(text: "Wall \(state.wall.count)")
         wallLabel.fontName = "AvenirNext-Medium"
-        wallLabel.fontSize = 13
+        wallLabel.fontSize = 13 * bs
         wallLabel.fontColor = SKColor(white: 1, alpha: 0.65)
-        wallLabel.position = CGPoint(x: center.x, y: center.y - 6)
+        wallLabel.position = CGPoint(x: center.x, y: center.y - 6 * bs)
         infoLayer.addChild(wallLabel)
 
         for seat in Seat.allCases {
@@ -652,7 +767,7 @@ final class GameScene: SKScene {
             if seat == state.dealer { text += " ●" }
             let badge = SKLabelNode(text: text)
             badge.fontName = "AvenirNext-Bold"
-            badge.fontSize = 15
+            badge.fontSize = 15 * bs
             badge.fontColor = seat == state.turn
                 ? SKColor(red: 1, green: 0.85, blue: 0.3, alpha: 1)
                 : SKColor(white: 1, alpha: 0.55)
@@ -663,7 +778,7 @@ final class GameScene: SKScene {
             if flowers > 0 {
                 let flowerBadge = SKLabelNode(text: "花×\(flowers)")
                 flowerBadge.fontName = "AvenirNext-Medium"
-                flowerBadge.fontSize = 12
+                flowerBadge.fontSize = 12 * bs
                 flowerBadge.fontColor = SKColor(red: 1, green: 0.62, blue: 0.66, alpha: 1)
                 flowerBadge.verticalAlignmentMode = .baseline
                 flowerBadge.position = CGPoint(
@@ -676,10 +791,10 @@ final class GameScene: SKScene {
             // Current-turn highlight: a pulsing ring around the acting seat's badge.
             let isFinished = if case .finished = state.phase { true } else { false }
             if seat == state.turn, !isFinished {
-                let ring = SKShapeNode(circleOfRadius: 15)
+                let ring = SKShapeNode(circleOfRadius: 15 * bs)
                 ring.strokeColor = SKColor(red: 1, green: 0.85, blue: 0.3, alpha: 0.9)
                 ring.lineWidth = 2.5
-                ring.position = CGPoint(x: f.badgePosition.x, y: f.badgePosition.y + 5)
+                ring.position = CGPoint(x: f.badgePosition.x, y: f.badgePosition.y + 5 * bs)
                 ring.run(.repeatForever(.sequence([
                     .scale(to: 1.2, duration: 0.5),
                     .scale(to: 1.0, duration: 0.5),

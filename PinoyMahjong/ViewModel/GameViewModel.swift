@@ -51,6 +51,15 @@ final class GameViewModel {
     private(set) var claimPrompt: ClaimPrompt?
     private var claimContinuation: CheckedContinuation<ClaimResponse, Never>?
 
+    /// The claim the human submitted in the open window. Held until the window
+    /// resolves so a losing claim gets reported instead of failing silently —
+    /// claim resolution is by priority (win > pung/kang > chow), and a bot's
+    /// higher claim on the same tile is otherwise invisible to the player.
+    private var humanPendingClaim: Claim?
+    /// Transient toast: "Marlon's Pung beat your Chow".
+    private(set) var claimLostNotice: String?
+    private var claimNoticeExpiry: Task<Void, Never>?
+
     /// Tap-to-select: first tap lifts the tile, Discard (or a second tap on
     /// the same tile) commits.
     private(set) var selectedTile: Tile?
@@ -147,6 +156,8 @@ final class GameViewModel {
         lastSettledDiscard = nil
         discardLog = []
         lastDrawnTile = nil
+        humanPendingClaim = nil
+        claimLostNotice = nil
         state = GameState.newGame(seed: seed, rules: rules)
         saveSession()
         beginPlayIfReady()
@@ -176,6 +187,8 @@ final class GameViewModel {
         lastSettledDiscard = nil
         discardLog = []
         lastDrawnTile = nil
+        humanPendingClaim = nil
+        claimLostNotice = nil
         state = GameState.newHand(seed: seed, dealer: dealer, roundWind: roundWind, rules: rules)
         saveSession()
         beginPlayIfReady()
@@ -302,8 +315,9 @@ final class GameViewModel {
 
     func respondToClaim(_ response: ClaimResponse) {
         guard claimPrompt != nil, let continuation = claimContinuation else { return }
-        if case .claim = response {
+        if case .claim(let claim) = response {
             claimHaptic += 1
+            humanPendingClaim = claim
         }
         claimPrompt = nil
         claimContinuation = nil
@@ -370,6 +384,33 @@ final class GameViewModel {
         }
     }
 
+    private func name(of claim: Claim) -> String {
+        switch claim {
+        case .win: "Win"
+        case .pung: "Pung"
+        case .kang: "Kang"
+        case .chow: "Chow"
+        }
+    }
+
+    private func name(of kind: MeldKind) -> String {
+        switch kind {
+        case .pung: "Pung"
+        case .chow: "Chow"
+        case .kang: "Kang"
+        }
+    }
+
+    private func showClaimLost(_ text: String) {
+        claimLostNotice = text
+        claimNoticeExpiry?.cancel()
+        claimNoticeExpiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3.5))
+            guard !Task.isCancelled else { return }
+            self?.claimLostNotice = nil
+        }
+    }
+
     private func promptHumanClaim(discard: Tile, claims: [Claim]) async -> ClaimResponse {
         claimPrompt = ClaimPrompt(discard: discard, claims: claims)
         return await withCheckedContinuation { continuation in
@@ -413,10 +454,26 @@ final class GameViewModel {
                 lastDrawnTile = tile
             case .discarded(let seat, _) where seat == humanSeat:
                 lastDrawnTile = nil
-            case .meldExposed(let seat, _) where seat == humanSeat:
-                // A claim grants the turn without a draw; drop any stale value
-                // so no old tile renders separated.
-                lastDrawnTile = nil
+            case .meldExposed(let seat, let meld):
+                if seat == humanSeat {
+                    // A claim grants the turn without a draw; drop any stale
+                    // value so no old tile renders separated. The human's own
+                    // claim also just succeeded.
+                    lastDrawnTile = nil
+                    humanPendingClaim = nil
+                } else if let pending = humanPendingClaim {
+                    showClaimLost("\(SeatNames.name(for: seat))'s \(name(of: meld.kind)) beat your \(name(of: pending))")
+                    humanPendingClaim = nil
+                }
+            case .won(let seat, _):
+                if seat != humanSeat, let pending = humanPendingClaim {
+                    showClaimLost("\(SeatNames.name(for: seat))'s Win beat your \(name(of: pending))")
+                }
+                humanPendingClaim = nil
+            case .discardSettled:
+                // Nobody claimed — a pending human claim can't reach here, but
+                // clear defensively.
+                humanPendingClaim = nil
             default:
                 break
             }

@@ -8,13 +8,17 @@ struct GameContainerView: View {
     @State private var showsDiscardLog = false
 
     var body: some View {
-        ZStack {
-            GeometryReader { proxy in
+        GeometryReader { proxy in
+            // Full-screen board: the scene resizes to the view and scales its
+            // elements up on larger screens. The chrome mirrors the scene's
+            // board-scale formula so its controls track the bigger tiles.
+            let boardScale = max(1, min(min(proxy.size.width / 852, proxy.size.height / 393), 1.6))
+
+            ZStack {
                 SpriteView(scene: scene)
                     .ignoresSafeArea()
                     .onAppear {
                         scene.size = proxy.size
-                        scene.scaleMode = .resizeFill
                         scene.onTileTapped = { tile in
                             viewModel.tileTapped(tile)
                         }
@@ -22,11 +26,11 @@ struct GameContainerView: View {
                         viewModel.syncRenderer()
                         viewModel.beginPlayIfReady()
                     }
-            }
-            .ignoresSafeArea()
 
-            overlayChrome
+                overlayChrome(boardScale: boardScale)
+            }
         }
+        .background(Color(red: 0.09, green: 0.30, blue: 0.22).ignoresSafeArea())
         .sensoryFeedback(.impact(weight: .light), trigger: viewModel.discardHaptic)
         .sensoryFeedback(.impact(weight: .medium), trigger: viewModel.claimHaptic)
         .sensoryFeedback(.success, trigger: viewModel.winHaptic)
@@ -40,7 +44,7 @@ struct GameContainerView: View {
         }
     }
 
-    private var overlayChrome: some View {
+    private func overlayChrome(boardScale: CGFloat) -> some View {
         VStack {
             HStack {
                 Button {
@@ -108,6 +112,17 @@ struct GameContainerView: View {
             .padding(.horizontal, 16)
             .padding(.top, 8)
 
+            if let notice = viewModel.claimLostNotice {
+                Text(notice)
+                    .font(.footnote.bold())
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.orange.opacity(0.92), in: Capsule())
+                    .foregroundStyle(.black)
+                    .padding(.top, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
             if showsDiscardLog {
                 HStack {
                     Spacer()
@@ -124,16 +139,18 @@ struct GameContainerView: View {
 
             if let prompt = viewModel.claimPrompt {
                 ClaimPromptView(prompt: prompt, viewModel: viewModel)
+                    .padding(.bottom, 108 * boardScale)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if viewModel.isHumanTurn {
-                humanActionBar
+                humanActionBar(boardScale: boardScale)
             }
         }
         .animation(.spring(duration: 0.3), value: viewModel.claimPrompt?.id)
         .animation(.spring(duration: 0.25), value: showsDiscardLog)
+        .animation(.spring(duration: 0.25), value: viewModel.claimLostNotice)
     }
 
-    private var humanActionBar: some View {
+    private func humanActionBar(boardScale: CGFloat) -> some View {
         HStack(spacing: 10) {
             if viewModel.humanCanDeclareWin {
                 Button {
@@ -151,7 +168,7 @@ struct GameContainerView: View {
                 Button {
                     viewModel.declareKang(tile)
                 } label: {
-                    Text("Kang \(tile.displayName)")
+                    Text(kangButtonLabel(for: tile))
                         .font(.subheadline.bold())
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
@@ -176,8 +193,19 @@ struct GameContainerView: View {
             .disabled(viewModel.selectedTile == nil)
         }
         .padding(.leading, 20)
-        .padding(.trailing, 96) // keep clear of the right seat's meld column
-        .padding(.bottom, 112)
+        // Board-relative: keep clear of the right seat's meld column and float
+        // the bar the same height above the (scaled) hand on every screen.
+        .padding(.trailing, 96 * boardScale)
+        .padding(.bottom, 112 * boardScale)
+    }
+
+    /// A kang that promotes an existing exposed pung (you punged holding the
+    /// fourth copy) reads as an upgrade — testers took the plain "Kang" label
+    /// for a bug ("I already punged this").
+    private func kangButtonLabel(for tile: Tile) -> String {
+        let promotesPung = viewModel.state?[viewModel.humanSeat].melds
+            .contains { $0.kind == .pung && $0.tiles.first == tile } ?? false
+        return promotesPung ? "Upgrade to Kang \(tile.displayName)" : "Kang \(tile.displayName)"
     }
 
     /// `Outcome` isn't Identifiable; box it for `.sheet(item:)`.

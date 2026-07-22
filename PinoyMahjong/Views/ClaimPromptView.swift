@@ -40,7 +40,7 @@ struct ClaimPromptView: View {
         }
         .padding(16)
         .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 18))
-        .padding(.bottom, 108)
+        // Bottom inset comes from the call site, which knows the letterbox.
     }
 
     private func label(for claim: Claim) -> String {
