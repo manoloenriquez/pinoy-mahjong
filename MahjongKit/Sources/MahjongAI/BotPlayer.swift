@@ -15,8 +15,29 @@ public struct BotPlayer: PlayerController, Sendable {
     /// strict distance-to-win improvement.
     public var aggressiveness: Double
 
-    public init(aggressiveness: Double = 0.5) {
+    /// 0...1. At 1 (default) the bot always plays its best-ranked move —
+    /// byte-identical to the pre-skill behavior. Below 1 it sometimes plays
+    /// the second-best discard and misses marginal claims. The "roll" is a
+    /// pure hash of the decision context, so `decide` stays a pure function
+    /// and seeded games remain deterministic.
+    public var skill: Double
+
+    public init(aggressiveness: Double = 0.5, skill: Double = 1.0) {
         self.aggressiveness = min(max(aggressiveness, 0), 1)
+        self.skill = min(max(skill, 0), 1)
+    }
+
+    /// Deterministic pseudo-roll: true when this decision should fumble.
+    /// Varies turn to turn (the wall count changes on every draw) without any
+    /// RNG state.
+    private func fumbles(state: GameState, seat: Seat) -> Bool {
+        guard skill < 1 else { return false }
+        var h = UInt64(state.wall.count &+ 1) &* 0x9E37_79B9_7F4A_7C15
+        h ^= UInt64(seat.rawValue &+ 1) &* 0xBF58_476D_1CE4_E5B9
+        h ^= UInt64(state[seat].concealed.count &+ 1) &* 0x94D0_49BB_1331_11EB
+        h = (h ^ (h >> 31)) &* 0x9E37_79B9_7F4A_7C15
+        let roll = Double((h >> 16) % 1000) / 1000
+        return roll >= skill
     }
 
     public func decide(state: GameState, seat: Seat, rules: RuleSet) -> Action? {
@@ -61,9 +82,11 @@ public struct BotPlayer: PlayerController, Sendable {
             }
         }
 
-        let choice = discards.min { lhs, rhs in
+        let ranked = discards.sorted { lhs, rhs in
             discardScore(lhs, player: player) < discardScore(rhs, player: player)
         }
+        // A low-skill bot sometimes plays its second-best discard.
+        let choice = (fumbles(state: state, seat: seat) && ranked.count > 1) ? ranked[1] : ranked.first
         return .discard(choice ?? player.concealed.sorted().first!)
     }
 
@@ -131,6 +154,11 @@ public struct BotPlayer: PlayerController, Sendable {
             // High aggressiveness also takes break-even pung/kang claims.
             let breakEven = after == currentDistance && aggressiveness >= 0.75 && claimRank(claim) < 2
             if improves || breakEven {
+                // A low-skill bot misses marginal opportunities (at most one
+                // step closer) — but never a win, which returned above.
+                if after >= currentDistance - 1, fumbles(state: state, seat: seat) {
+                    continue
+                }
                 return .respond(seat: seat, .claim(claim))
             }
         }

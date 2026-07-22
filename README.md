@@ -45,6 +45,11 @@ cd MahjongKit && swift test   # engine + AI suites, incl. 50 full seeded bot-vs-
 - Sort button cycles the hand between **Suit** order and **Sets** grouping (completed sets → partials → isolated); the preference persists via UserDefaults, display-only.
 - All prose uses the shared display names in `PinoyMahjong/App/TileDisplay.swift` — Balls/Sticks/Characters/Flower, singular-aware. Change wording there only.
 
+## Options
+
+- **Difficulty** (menu, locked per game, stored in the save): Easy bots fumble — sometimes playing their second-best discard and missing marginal claims, via a deterministic state-hash so replays stay pure — and claim timidly; Normal is the original tuning; Hard claims break-even melds and sheds terminals aggressively.
+- **Speed** (menu + in-game tortoise/hare button, changeable any time): Slow 1.6× / Normal / Fast 0.55× — scales every animation and the bots' think delays together via `effectsLayer.speed`.
+
 ## Beginner mode (coach)
 
 Toggle **Coach** on the main menu. A fully offline, deterministic advisor (`MahjongAI.Coach`, built on the same distance-to-win estimator the bots use) recommends your best move with plain-language reasons, rings the suggested tile in teal, marks its pick on claim prompts (🎓), and drops one-time beginner tips. Advice is display-only — it never touches game state — and all wording routes through `CoachPhrases` in `TileDisplay.swift`.

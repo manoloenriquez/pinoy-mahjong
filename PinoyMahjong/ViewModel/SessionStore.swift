@@ -26,17 +26,21 @@ struct SessionState: Codable, Sendable {
     /// alone, so this ordering metadata is persisted here (never inside
     /// `GameState`); each ref still resolves its tile through `GameState`.
     var discardLog: [DiscardRef]
+    /// The difficulty this game was started at — Resume restores it no matter
+    /// what the menu currently shows.
+    var difficulty: Difficulty
 
-    init(game: GameState, markers: [Int] = [0, 0, 0, 0], handsPlayed: Int = 0, dealPasses: Int = 0, discardLog: [DiscardRef] = []) {
+    init(game: GameState, markers: [Int] = [0, 0, 0, 0], handsPlayed: Int = 0, dealPasses: Int = 0, discardLog: [DiscardRef] = [], difficulty: Difficulty = .normal) {
         self.game = game
         self.markers = markers
         self.handsPlayed = handsPlayed
         self.dealPasses = dealPasses
         self.discardLog = discardLog
+        self.difficulty = difficulty
     }
 
-    // Custom decode so saves written before the discard log existed still load
-    // (the field simply defaults to empty). Encoding stays synthesized.
+    // Custom decode so saves written before newer fields existed still load
+    // (they default). Encoding stays synthesized.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         game = try container.decode(GameState.self, forKey: .game)
@@ -44,6 +48,7 @@ struct SessionState: Codable, Sendable {
         handsPlayed = try container.decode(Int.self, forKey: .handsPlayed)
         dealPasses = try container.decode(Int.self, forKey: .dealPasses)
         discardLog = try container.decodeIfPresent([DiscardRef].self, forKey: .discardLog) ?? []
+        difficulty = try container.decodeIfPresent(Difficulty.self, forKey: .difficulty) ?? .normal
     }
 }
 

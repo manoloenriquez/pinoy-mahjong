@@ -87,6 +87,18 @@ struct GameContainerView: View {
                         .foregroundStyle(.white)
                 }
 
+                // Animation speed — cycles Slow → Normal → Fast, mid-game OK.
+                Button {
+                    viewModel.cycleSpeed()
+                } label: {
+                    Label(viewModel.speed.label, systemImage: viewModel.speed.icon)
+                        .font(.footnote.bold())
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(.black.opacity(0.35), in: Capsule())
+                        .foregroundStyle(.white)
+                }
+
                 Spacer()
 
                 // Running session tally.

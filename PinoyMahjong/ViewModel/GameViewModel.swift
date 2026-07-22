@@ -14,10 +14,19 @@ protocol BoardRenderer: AnyObject {
     /// Snap the board to match `state` (no animation), including the human's
     /// current tile selection.
     func sync(_ state: GameState, selected: Tile?)
-    /// Push view-only display concerns (hand sort mode, recent-discard
-    /// marker, the human's just-drawn tile, the coach's suggested tile).
-    /// Never carries authoritative game state.
-    func updateDisplay(sortMode: HandSortMode, lastDiscard: DiscardRef?, drawnTile: Tile?, coachTile: Tile?)
+    /// Push view-only display concerns. Never carries authoritative game state.
+    func updateDisplay(_ display: BoardDisplay)
+}
+
+/// The view-only display state the renderer needs: hand ordering, the
+/// recent-discard marker, the human's just-drawn tile, the coach's suggested
+/// tile, and the animation pace.
+struct BoardDisplay: Equatable {
+    var sortMode: HandSortMode
+    var lastDiscard: DiscardRef?
+    var drawnTile: Tile?
+    var coachTile: Tile?
+    var speed: GameSpeed
 }
 
 @MainActor
@@ -70,6 +79,19 @@ final class GameViewModel {
         HandSortMode(rawValue: UserDefaults.standard.string(forKey: "handSortMode") ?? "") ?? .suit
     }()
 
+    /// Menu-selected difficulty for the NEXT new game; the running game's own
+    /// difficulty lives in `sessionDifficulty` (and in the save).
+    private(set) var difficulty: Difficulty = {
+        Difficulty(rawValue: UserDefaults.standard.string(forKey: "difficulty") ?? "") ?? .normal
+    }()
+    /// The active game's difficulty — locked at game start, restored on resume.
+    private var sessionDifficulty: Difficulty = .normal
+
+    /// Animation pace. UI preference, changeable mid-game.
+    private(set) var speed: GameSpeed = {
+        GameSpeed(rawValue: UserDefaults.standard.string(forKey: "gameSpeed") ?? "") ?? .normal
+    }()
+
     /// Beginner mode: the coach recommends moves and drops one-time tips.
     /// UI preference (UserDefaults), display-only, default off.
     private(set) var coachEnabled = UserDefaults.standard.bool(forKey: "coachEnabled")
@@ -114,13 +136,20 @@ final class GameViewModel {
 
     weak var renderer: (any BoardRenderer)?
 
-    private let bots: [Seat: BotPlayer]
+    private var bots: [Seat: BotPlayer] = [:]
     private var loopTask: Task<Void, Never>?
 
-    init() {
+    init() {}
+
+    /// Bots are game-scoped: rebuilt at every game start/resume from that
+    /// game's difficulty, never swapped mid-game.
+    private func buildBots(for difficulty: Difficulty) {
         var bots: [Seat: BotPlayer] = [:]
         for seat in Seat.allCases where seat != humanSeat {
-            bots[seat] = BotPlayer(aggressiveness: 0.5)
+            bots[seat] = BotPlayer(
+                aggressiveness: difficulty.botAggressiveness,
+                skill: difficulty.botSkill
+            )
         }
         self.bots = bots
     }
@@ -167,6 +196,8 @@ final class GameViewModel {
         humanPendingClaim = nil
         claimLostNotice = nil
         clearCoach()
+        sessionDifficulty = difficulty
+        buildBots(for: sessionDifficulty)
         state = GameState.newGame(seed: seed, rules: rules)
         saveSession()
         beginPlayIfReady()
@@ -230,6 +261,8 @@ final class GameViewModel {
         }
         lastDrawnTile = nil
         clearCoach()
+        sessionDifficulty = session.difficulty
+        buildBots(for: sessionDifficulty)
         state = session.game
         if case .finished(let result) = session.game.phase {
             // Saved right at a hand boundary: reopen the result sheet.
@@ -250,7 +283,7 @@ final class GameViewModel {
         loopTask = Task { [weak self] in
             guard let self else { return }
             if animateDeal {
-                self.renderer?.updateDisplay(sortMode: self.sortMode, lastDiscard: self.lastSettledDiscard, drawnTile: self.lastDrawnTile, coachTile: self.coachSuggestedTile)
+                self.renderer?.updateDisplay(self.boardDisplay)
                 await self.renderer?.presentDeal(state)
             } else {
                 self.syncRenderer()
@@ -266,7 +299,8 @@ final class GameViewModel {
             markers: markers,
             handsPlayed: handsPlayed,
             dealPasses: dealPasses,
-            discardLog: discardLog
+            discardLog: discardLog,
+            difficulty: sessionDifficulty
         ))
     }
 
@@ -292,6 +326,23 @@ final class GameViewModel {
         sortMode = sortMode.next
         UserDefaults.standard.set(sortMode.rawValue, forKey: "handSortMode")
         syncRenderer()
+    }
+
+    /// Menu-only: difficulty is locked while a game is in progress.
+    func selectDifficulty(_ newValue: Difficulty) {
+        guard state == nil else { return }
+        difficulty = newValue
+        UserDefaults.standard.set(newValue.rawValue, forKey: "difficulty")
+    }
+
+    func selectSpeed(_ newValue: GameSpeed) {
+        speed = newValue
+        UserDefaults.standard.set(newValue.rawValue, forKey: "gameSpeed")
+        syncRenderer()
+    }
+
+    func cycleSpeed() {
+        selectSpeed(speed.next)
     }
 
     func toggleCoach() {
@@ -419,7 +470,7 @@ final class GameViewModel {
             case .readyToDraw:
                 // Draws are automatic for everyone; a short beat keeps the
                 // motion readable.
-                await applyAndAnimate(.draw, delay: 0.25)
+                await applyAndAnimate(.draw, delay: 0.25 * speed.multiplier)
 
             case .readyToDiscard(let seat):
                 if seat == humanSeat {
@@ -430,7 +481,7 @@ final class GameViewModel {
                 // Kept short: the discard spotlight hold supplies the reading
                 // time, so long idle "thinking" here would compound into a
                 // sluggish game.
-                await applyAndAnimate(action, delay: .random(in: 0.25...0.45))
+                await applyAndAnimate(action, delay: .random(in: 0.25...0.45) * speed.multiplier)
 
             case .awaitingClaims(let discard, let by, _):
                 guard let responder = GameRunner.actingSeat(in: state) else { return }
@@ -557,7 +608,7 @@ final class GameViewModel {
         if case .discard = action, case .readyToDiscard(let seat) = old.phase, seat != humanSeat {
             discardHaptic += 1
         }
-        renderer?.updateDisplay(sortMode: sortMode, lastDiscard: lastSettledDiscard, drawnTile: lastDrawnTile, coachTile: coachSuggestedTile)
+        renderer?.updateDisplay(boardDisplay)
         await renderer?.animate(from: old, to: new, events: events)
     }
 
@@ -569,9 +620,19 @@ final class GameViewModel {
         }
     }
 
+    private var boardDisplay: BoardDisplay {
+        BoardDisplay(
+            sortMode: sortMode,
+            lastDiscard: lastSettledDiscard,
+            drawnTile: lastDrawnTile,
+            coachTile: coachSuggestedTile,
+            speed: speed
+        )
+    }
+
     func syncRenderer() {
         guard let state else { return }
-        renderer?.updateDisplay(sortMode: sortMode, lastDiscard: lastSettledDiscard, drawnTile: lastDrawnTile, coachTile: coachSuggestedTile)
+        renderer?.updateDisplay(boardDisplay)
         renderer?.sync(state, selected: selectedTile)
     }
 }

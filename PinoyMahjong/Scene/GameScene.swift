@@ -25,6 +25,10 @@ final class GameScene: SKScene {
     private var lastSettledDiscard: DiscardRef?
     private var drawnTile: Tile?
     private var coachTile: Tile?
+    /// Animation pace multiplier (1 = hand-tuned normal). Transient animations
+    /// scale via `effectsLayer.speed`, so a mid-game change even retimes
+    /// in-flight effects; awaited durations scale in `animate`/`presentDeal`.
+    private var speedMultiplier: Double = 1
 
     /// Extra space between the sorted hand and the separated drawn tile.
     private var drawnTileGap: CGFloat { 14 * bs }
@@ -301,13 +305,17 @@ final class GameScene: SKScene {
         render(state)
     }
 
-    func updateDisplay(sortMode: HandSortMode, lastDiscard: DiscardRef?, drawnTile: Tile?, coachTile: Tile?) {
-        let changed = sortMode != self.sortMode || lastDiscard != lastSettledDiscard
-            || drawnTile != self.drawnTile || coachTile != self.coachTile
-        self.sortMode = sortMode
-        lastSettledDiscard = lastDiscard
-        self.drawnTile = drawnTile
-        self.coachTile = coachTile
+    func updateDisplay(_ display: BoardDisplay) {
+        let changed = display.sortMode != sortMode || display.lastDiscard != lastSettledDiscard
+            || display.drawnTile != drawnTile || display.coachTile != coachTile
+        sortMode = display.sortMode
+        lastSettledDiscard = display.lastDiscard
+        drawnTile = display.drawnTile
+        coachTile = display.coachTile
+        speedMultiplier = display.speed.multiplier
+        // SKNode.speed is a playback-rate multiplier: slow (1.6×) plays at
+        // 1/1.6 rate. All transient animations live in effectsLayer.
+        effectsLayer.speed = CGFloat(1 / speedMultiplier)
         // Re-render only on a standalone change (e.g. the sort control);
         // during play the follow-up sync/animate does the drawing.
         if changed, let lastRendered {
@@ -318,7 +326,7 @@ final class GameScene: SKScene {
     func presentDeal(_ state: GameState) async {
         render(state)
         let total = staggerDealAnimation(from: state.dealer)
-        try? await Task.sleep(for: .seconds(total + 0.4))
+        try? await Task.sleep(for: .seconds((total + 0.4) * speedMultiplier))
     }
 
     /// Staggered tile-in: every hand tile starts at the center, invisible, and
@@ -334,6 +342,9 @@ final class GameScene: SKScene {
                 node.position = layer.convert(center, from: self)
                 node.alpha = 0
                 node.setScale(0.4)
+                // Hand-layer nodes are rebuilt every render, so a per-node
+                // playback rate is safe (effectsLayer.speed doesn't cover them).
+                node.speed = CGFloat(1 / speedMultiplier)
                 node.run(.sequence([
                     .wait(forDuration: delay),
                     .group([
@@ -367,7 +378,7 @@ final class GameScene: SKScene {
             duration = max(duration, runAnimation(for: event, old: old, new: new))
         }
         if duration > 0 {
-            try? await Task.sleep(for: .seconds(min(duration, 2.0)))
+            try? await Task.sleep(for: .seconds(min(duration, 2.0) * speedMultiplier))
         }
         render(new)
     }
