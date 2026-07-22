@@ -24,6 +24,7 @@ final class GameScene: SKScene {
     private var sortMode: HandSortMode = .suit
     private var lastSettledDiscard: DiscardRef?
     private var drawnTile: Tile?
+    private var coachTile: Tile?
 
     /// Extra space between the sorted hand and the separated drawn tile.
     private var drawnTileGap: CGFloat { 14 * bs }
@@ -298,11 +299,13 @@ final class GameScene: SKScene {
         render(state)
     }
 
-    func updateDisplay(sortMode: HandSortMode, lastDiscard: DiscardRef?, drawnTile: Tile?) {
-        let changed = sortMode != self.sortMode || lastDiscard != lastSettledDiscard || drawnTile != self.drawnTile
+    func updateDisplay(sortMode: HandSortMode, lastDiscard: DiscardRef?, drawnTile: Tile?, coachTile: Tile?) {
+        let changed = sortMode != self.sortMode || lastDiscard != lastSettledDiscard
+            || drawnTile != self.drawnTile || coachTile != self.coachTile
         self.sortMode = sortMode
         lastSettledDiscard = lastDiscard
         self.drawnTile = drawnTile
+        self.coachTile = coachTile
         // Re-render only on a standalone change (e.g. the sort control);
         // during play the follow-up sync/animate does the drawing.
         if changed, let lastRendered {
@@ -610,6 +613,7 @@ final class GameScene: SKScene {
             // (mahjong-client convention) until the turn ends. Selection lifts
             // the tile.
             var liftedOne = false
+            var coachMarkedOne = false
             for (index, slot) in humanHandLayout(player).enumerated() {
                 let sprite = tileSprite(slot.tile, size: humanTileSize)
                 sprite.position = CGPoint(x: slot.x, y: f.handCenter.y)
@@ -621,6 +625,26 @@ final class GameScene: SKScene {
                     lift.timingMode = .easeOut
                     sprite.run(lift)
                     sprite.zPosition = 1
+                }
+                // Coach suggestion: teal pulsing ring, deliberately a different
+                // color language from the gold selection/marker accents.
+                if slot.tile == coachTile, !coachMarkedOne {
+                    coachMarkedOne = true
+                    let ring = SKShapeNode(
+                        rect: CGRect(x: -humanTileSize.width / 2 - 2.5, y: -humanTileSize.height / 2 - 2.5,
+                                     width: humanTileSize.width + 5, height: humanTileSize.height + 5),
+                        cornerRadius: 6
+                    )
+                    ring.strokeColor = SKColor(red: 0.25, green: 0.85, blue: 0.8, alpha: 0.95)
+                    ring.lineWidth = 2.5
+                    ring.glowWidth = 2
+                    ring.fillColor = .clear
+                    ring.zPosition = 2
+                    ring.run(.repeatForever(.sequence([
+                        .fadeAlpha(to: 0.45, duration: 0.55),
+                        .fadeAlpha(to: 1.0, duration: 0.55),
+                    ])))
+                    sprite.addChild(ring)
                 }
                 layer.addChild(sprite)
             }

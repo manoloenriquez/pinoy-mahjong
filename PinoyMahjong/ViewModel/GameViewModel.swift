@@ -15,9 +15,9 @@ protocol BoardRenderer: AnyObject {
     /// current tile selection.
     func sync(_ state: GameState, selected: Tile?)
     /// Push view-only display concerns (hand sort mode, recent-discard
-    /// marker, the human's just-drawn tile). Never carries authoritative
-    /// game state.
-    func updateDisplay(sortMode: HandSortMode, lastDiscard: DiscardRef?, drawnTile: Tile?)
+    /// marker, the human's just-drawn tile, the coach's suggested tile).
+    /// Never carries authoritative game state.
+    func updateDisplay(sortMode: HandSortMode, lastDiscard: DiscardRef?, drawnTile: Tile?, coachTile: Tile?)
 }
 
 @MainActor
@@ -69,6 +69,14 @@ final class GameViewModel {
     private(set) var sortMode: HandSortMode = {
         HandSortMode(rawValue: UserDefaults.standard.string(forKey: "handSortMode") ?? "") ?? .suit
     }()
+
+    /// Beginner mode: the coach recommends moves and drops one-time tips.
+    /// UI preference (UserDefaults), display-only, default off.
+    private(set) var coachEnabled = UserDefaults.standard.bool(forKey: "coachEnabled")
+    /// Current recommendation for the human's pending decision.
+    private(set) var coachAdvice: CoachAdvice?
+    /// One-time beginner tip accompanying the advice, when one is due.
+    private(set) var coachTip: String?
 
     /// The newest settled discard on the board (the persistent marker).
     /// Display state reconstructed from events, never part of GameState. When
@@ -158,6 +166,7 @@ final class GameViewModel {
         lastDrawnTile = nil
         humanPendingClaim = nil
         claimLostNotice = nil
+        clearCoach()
         state = GameState.newGame(seed: seed, rules: rules)
         saveSession()
         beginPlayIfReady()
@@ -189,6 +198,7 @@ final class GameViewModel {
         lastDrawnTile = nil
         humanPendingClaim = nil
         claimLostNotice = nil
+        clearCoach()
         state = GameState.newHand(seed: seed, dealer: dealer, roundWind: roundWind, rules: rules)
         saveSession()
         beginPlayIfReady()
@@ -219,6 +229,7 @@ final class GameViewModel {
             lastSettledDiscard = session.discardLog.last
         }
         lastDrawnTile = nil
+        clearCoach()
         state = session.game
         if case .finished(let result) = session.game.phase {
             // Saved right at a hand boundary: reopen the result sheet.
@@ -239,7 +250,7 @@ final class GameViewModel {
         loopTask = Task { [weak self] in
             guard let self else { return }
             if animateDeal {
-                self.renderer?.updateDisplay(sortMode: self.sortMode, lastDiscard: self.lastSettledDiscard, drawnTile: self.lastDrawnTile)
+                self.renderer?.updateDisplay(sortMode: self.sortMode, lastDiscard: self.lastSettledDiscard, drawnTile: self.lastDrawnTile, coachTile: self.coachSuggestedTile)
                 await self.renderer?.presentDeal(state)
             } else {
                 self.syncRenderer()
@@ -265,6 +276,7 @@ final class GameViewModel {
         outcome = nil
         selectedTile = nil
         claimPrompt = nil
+        clearCoach()
     }
 
     private func cancelLoop() {
@@ -280,6 +292,55 @@ final class GameViewModel {
         sortMode = sortMode.next
         UserDefaults.standard.set(sortMode.rawValue, forKey: "handSortMode")
         syncRenderer()
+    }
+
+    func toggleCoach() {
+        coachEnabled.toggle()
+        UserDefaults.standard.set(coachEnabled, forKey: "coachEnabled")
+        if !coachEnabled {
+            clearCoach()
+        }
+    }
+
+    private func clearCoach() {
+        coachAdvice = nil
+        coachTip = nil
+    }
+
+    /// Recomputes the recommendation for the human's current decision. Pure
+    /// and Sendable, so it runs off the main actor like bot decisions.
+    private func refreshCoachAdvice() async {
+        guard coachEnabled, let state else {
+            clearCoach()
+            return
+        }
+        let rules = rules
+        let seat = humanSeat
+        let advice = await Task.detached(priority: .userInitiated) {
+            Coach.advise(state: state, seat: seat, rules: rules)
+        }.value
+        guard !Task.isCancelled, self.state == state else { return }
+        coachAdvice = advice
+        coachTip = dueTip(for: state, advice: advice)
+        syncRenderer()
+    }
+
+    /// Serves each beginner tip exactly once, keyed in UserDefaults.
+    private func dueTip(for state: GameState, advice: CoachAdvice?) -> String? {
+        guard advice != nil else { return nil }
+        let key: String
+        if case .awaitingClaims = state.phase {
+            key = "claims"
+        } else if case .declareKang = advice?.move {
+            key = "kang"
+        } else {
+            key = "goal"
+        }
+        var seen = UserDefaults.standard.stringArray(forKey: "coachTipsSeen") ?? []
+        guard !seen.contains(key), let text = CoachPhrases.tips[key] else { return nil }
+        seen.append(key)
+        UserDefaults.standard.set(seen, forKey: "coachTipsSeen")
+        return text
     }
 
     func tileTapped(_ tile: Tile) {
@@ -319,12 +380,14 @@ final class GameViewModel {
             claimHaptic += 1
             humanPendingClaim = claim
         }
+        clearCoach()
         claimPrompt = nil
         claimContinuation = nil
         continuation.resume(returning: response)
     }
 
     private func commitHumanAction(_ action: Action) {
+        clearCoach()
         loopTask?.cancel()
         loopTask = Task { [weak self] in
             guard let self else { return }
@@ -359,7 +422,10 @@ final class GameViewModel {
                 await applyAndAnimate(.draw, delay: 0.25)
 
             case .readyToDiscard(let seat):
-                if seat == humanSeat { return }
+                if seat == humanSeat {
+                    await refreshCoachAdvice()
+                    return
+                }
                 guard let action = await botDecision(for: seat) else { return }
                 // Kept short: the discard spotlight hold supplies the reading
                 // time, so long idle "thinking" here would compound into a
@@ -373,6 +439,9 @@ final class GameViewModel {
                     if claims.isEmpty {
                         await applyAndAnimate(.respond(seat: humanSeat, .pass))
                     } else {
+                        // Advice is ready before the prompt shows, so the
+                        // recommended button renders marked from the start.
+                        await refreshCoachAdvice()
                         let response = await promptHumanClaim(discard: discard, claims: claims)
                         await applyAndAnimate(.respond(seat: humanSeat, response))
                     }
@@ -488,13 +557,21 @@ final class GameViewModel {
         if case .discard = action, case .readyToDiscard(let seat) = old.phase, seat != humanSeat {
             discardHaptic += 1
         }
-        renderer?.updateDisplay(sortMode: sortMode, lastDiscard: lastSettledDiscard, drawnTile: lastDrawnTile)
+        renderer?.updateDisplay(sortMode: sortMode, lastDiscard: lastSettledDiscard, drawnTile: lastDrawnTile, coachTile: coachSuggestedTile)
         await renderer?.animate(from: old, to: new, events: events)
+    }
+
+    /// The hand tile the coach wants highlighted, when its advice names one.
+    private var coachSuggestedTile: Tile? {
+        switch coachAdvice?.move {
+        case .discard(let tile), .declareKang(let tile): tile
+        default: nil
+        }
     }
 
     func syncRenderer() {
         guard let state else { return }
-        renderer?.updateDisplay(sortMode: sortMode, lastDiscard: lastSettledDiscard, drawnTile: lastDrawnTile)
+        renderer?.updateDisplay(sortMode: sortMode, lastDiscard: lastSettledDiscard, drawnTile: lastDrawnTile, coachTile: coachSuggestedTile)
         renderer?.sync(state, selected: selectedTile)
     }
 }

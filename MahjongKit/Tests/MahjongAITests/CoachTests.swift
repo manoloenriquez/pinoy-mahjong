@@ -1,0 +1,115 @@
+import Testing
+@testable import MahjongAI
+@testable import MahjongCore
+
+@Suite("Coach — legal, deterministic, sensibly reasoned advice")
+struct CoachTests {
+
+    private let rules = RuleSet.standard
+
+    @Test("Advice always maps to a legal action across seeded games")
+    func adviceIsAlwaysLegal() {
+        let bots: [Seat: BotPlayer] = Dictionary(uniqueKeysWithValues: Seat.allCases.map { ($0, BotPlayer()) })
+        for seed: UInt64 in 1...10 {
+            var state = GameState.newGame(seed: seed, rules: rules)
+            var steps = 0
+            while steps < 600 {
+                steps += 1
+                guard let seat = GameRunner.actingSeat(in: state) else { break }
+
+                if let advice = Coach.advise(state: state, seat: seat, rules: rules) {
+                    let legal = Reducer.legalActions(in: state, for: seat, rules: rules)
+                    if !legal.contains(advice.action(for: seat)) {
+                        Issue.record("Illegal advice \(advice.move) (seed \(seed))")
+                        return
+                    }
+                }
+
+                guard let action = bots[seat]?.decide(state: state, seat: seat, rules: rules),
+                      case .applied(let next, _) = Reducer.apply(action, to: state, rules: rules) else { break }
+                state = next
+            }
+            if case .finished = state.phase { continue }
+        }
+    }
+
+    @Test("A complete hand is advised to declare the win")
+    func advisesWin() throws {
+        var state = GameState.newGame(seed: 3, rules: rules)
+        let dealer = state.dealer
+        state[dealer].concealed = Tile.tiles("1D 2D 3D 4D 5D 6D 7D 8D 9D 1B 2B 3B 4B 5B 6B 7C 7C")
+        let advice = try #require(Coach.advise(state: state, seat: dealer, rules: rules))
+        #expect(advice.move == .declareWin)
+        #expect(advice.rationale.contains(.winningHand))
+    }
+
+    @Test("An isolated tile is the recommended discard, with the reason attached")
+    func advisesIsolatedDiscard() throws {
+        var state = GameState.newGame(seed: 1, rules: rules)
+        let dealer = state.dealer
+        // Four near-sets plus a pair — and one 9C with nothing near it.
+        state[dealer].concealed = Tile.tiles("1D 2D 3D 4D 5D 6D 1B 2B 3B 4B 5B 6B 1C 1C 2C 3C 9C")
+        let advice = try #require(Coach.advise(state: state, seat: dealer, rules: rules))
+        #expect(advice.move == .discard(Tile.tiles("9C")[0]))
+        #expect(advice.rationale.contains(.isolatedTile))
+        #expect(advice.rationale.contains(.terminalTile))
+    }
+
+    @Test("Claim advice: take a pung that helps, pass a chow that doesn't")
+    func claimAdvice() throws {
+        // Fixture mid-claim-window, mirroring ClaimPriorityTests' shape.
+        func claimState(discard: Tile, hand: String, seat: Seat) -> GameState {
+            var players = Seat.allCases.map { Player(seat: $0) }
+            for s in Seat.allCases where s != .east {
+                players[s.rawValue].concealed = Tile.tiles("1C 2C 3C 4C 5C 6C 7C 8C 9C 1B 2B 4B 6B 8B 9B 5D")
+            }
+            players[seat.rawValue].concealed = Tile.tiles(hand)
+            return GameState(
+                players: players,
+                wall: Wall(tiles: Tile.tiles("3C 3C 6C")),
+                dealer: .east,
+                roundWind: .east,
+                turn: .east,
+                phase: .awaitingClaims(discard: discard, by: .east, responses: [:]),
+                rng: SeededRNG(seed: 0),
+                seed: 0
+            )
+        }
+
+        // South: four complete runs + a 9C pair + two inert floaters (1C, 4C).
+        // Punging the discarded 9C banks the fifth set (distance 2 → 1).
+        let pungState = claimState(
+            discard: Tile.tiles("9C")[0],
+            hand: "1B 2B 3B 7B 8B 9B 1D 2D 3D 7D 8D 9D 9C 9C 1C 4C",
+            seat: .south
+        )
+        let pungAdvice = try #require(Coach.advise(state: pungState, seat: .south, rules: rules))
+        #expect(pungAdvice.move == .claim(.pung))
+        #expect(pungAdvice.rationale.contains(.completesSet(.pung)))
+
+        // South could chow the 5B, but its hand is already four complete runs
+        // + a pair + a complete 4-5-6 Sticks — breaking nothing helps, so the
+        // coach should pass.
+        let chowState = claimState(
+            discard: Tile.tiles("5B")[0],
+            hand: "4B 5B 6B 1D 2D 3D 4D 5D 6D 7D 8D 9D 1C 2C 3C 9C",
+            seat: .south
+        )
+        let chowAdvice = try #require(Coach.advise(state: chowState, seat: .south, rules: rules))
+        if case .pass = chowAdvice.move {
+            #expect(chowAdvice.rationale.contains { if case .claimDoesNotHelp = $0 { true } else { false } })
+        } else {
+            Issue.record("Expected pass, got \(chowAdvice.move)")
+        }
+    }
+
+    @Test("Advice is deterministic for the same state")
+    func deterministicAdvice() {
+        let state = GameState.newGame(seed: 42, rules: rules)
+        let dealer = state.dealer
+        let a = Coach.advise(state: state, seat: dealer, rules: rules)
+        let b = Coach.advise(state: state, seat: dealer, rules: rules)
+        #expect(a == b)
+        #expect(a != nil)
+    }
+}

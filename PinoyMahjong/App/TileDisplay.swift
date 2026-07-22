@@ -1,5 +1,6 @@
 import Foundation
 import MahjongCore
+import MahjongAI
 
 // The single source of tile/suit wording for every prose surface — action
 // labels, discard log, claim prompt, and the future coach. App-side extensions
@@ -70,6 +71,62 @@ extension Meld {
             return first.displayName
         }
     }
+}
+
+/// Words the coach's structured advice. Same single-source rule as the rest
+/// of the vocabulary: every coach surface reads from here.
+enum CoachPhrases {
+    static func headline(for advice: CoachAdvice) -> String {
+        switch advice.move {
+        case .discard(let tile): "Discard \(tile.displayName)"
+        case .declareWin: "Declare your win!"
+        case .declareKang(let tile): "Kang the \(tile.displayName)"
+        case .claim(.win): "Claim the win!"
+        case .claim(.pung): "Take the Pung"
+        case .claim(.kang): "Take the Kang"
+        case .claim(.chow): "Take the Chow"
+        case .pass: "Pass on this one"
+        }
+    }
+
+    static func reason(for advice: CoachAdvice) -> String {
+        var parts: [String] = []
+        for fact in advice.rationale {
+            switch fact {
+            case .winningHand:
+                parts.append("Your hand is complete — 5 sets and a pair!")
+            case .keepsBestDistance(let distance):
+                switch distance {
+                case 0: parts.append("You'll be waiting on your final tile.")
+                case 1: parts.append("You'll be just 1 tile from winning.")
+                default: parts.append("You'll be \(distance) tiles from winning.")
+                }
+            case .isolatedTile:
+                parts.append("It's isolated — nothing nearby connects to it.")
+            case .terminalTile:
+                parts.append("Edge tiles (1s and 9s) fit fewer runs.")
+            case .completesSet(let kind):
+                let name = switch kind {
+                case .pung: "triple"
+                case .chow: "run"
+                case .kang: "four of a kind"
+                }
+                parts.append("It finishes a \(name) right away.")
+            case .claimDoesNotHelp:
+                parts.append("Taking it wouldn't bring you any closer to winning.")
+            case .kangBanksSet:
+                parts.append("Four of a kind banks a whole set and draws you a fresh tile.")
+            }
+        }
+        return parts.joined(separator: " ")
+    }
+
+    // One-time beginner tips, keyed so each shows exactly once (UserDefaults).
+    static let tips: [String: String] = [
+        "goal": "Goal: build 5 sets (runs or triples) plus a pair — 17 tiles wins.",
+        "claims": "You can claim another player's discard to finish a set. Chow works only on the player to your left.",
+        "kang": "Four of a kind is a Kang — it banks a set and you draw a replacement tile.",
+    ]
 }
 
 /// Sentence builder for the transient action labels ("Marlon discards

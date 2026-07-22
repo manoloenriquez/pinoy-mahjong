@@ -59,6 +59,27 @@ struct MainMenuView: View {
                             )
                             .foregroundStyle(viewModel.hasSavedSession ? Color.white : Color(red: 0.25, green: 0.15, blue: 0.02))
                     }
+
+                    // Beginner mode: the coach recommends moves and explains
+                    // the game as you play.
+                    Button {
+                        viewModel.toggleCoach()
+                    } label: {
+                        Text(viewModel.coachEnabled ? "🎓 Coach: On" : "Coach: Off")
+                            .font(.subheadline.bold())
+                            .frame(width: 220)
+                            .padding(.vertical, 10)
+                            .background(
+                                viewModel.coachEnabled
+                                    ? AnyShapeStyle(Color(red: 0.16, green: 0.55, blue: 0.52))
+                                    : AnyShapeStyle(.white.opacity(0.15)),
+                                in: Capsule()
+                            )
+                            .foregroundStyle(.white)
+                    }
+                    Text("New to mahjong? Turn the coach on.")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.55))
                 }
             }
         }

@@ -45,6 +45,10 @@ cd MahjongKit && swift test   # engine + AI suites, incl. 50 full seeded bot-vs-
 - Sort button cycles the hand between **Suit** order and **Sets** grouping (completed sets → partials → isolated); the preference persists via UserDefaults, display-only.
 - All prose uses the shared display names in `PinoyMahjong/App/TileDisplay.swift` — Balls/Sticks/Characters/Flower, singular-aware. Change wording there only.
 
+## Beginner mode (coach)
+
+Toggle **Coach** on the main menu. A fully offline, deterministic advisor (`MahjongAI.Coach`, built on the same distance-to-win estimator the bots use) recommends your best move with plain-language reasons, rings the suggested tile in teal, marks its pick on claim prompts (🎓), and drops one-time beginner tips. Advice is display-only — it never touches game state — and all wording routes through `CoachPhrases` in `TileDisplay.swift`.
+
 ## Zoom & devices
 
 - Pinch to zoom the board (anchored at the pinch), two-finger drag to pan while zoomed, double-tap open felt to snap back. Double-tap on a hand tile stays the select-and-discard gesture.
