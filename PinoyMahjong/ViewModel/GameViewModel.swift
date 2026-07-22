@@ -353,9 +353,27 @@ final class GameViewModel {
         }
     }
 
+    private var coachTask: Task<Void, Never>?
+
     private func clearCoach() {
+        coachTask?.cancel()
+        coachTask = nil
         coachAdvice = nil
         coachTip = nil
+    }
+
+    /// Fire-and-forget advice computation: the turn and the claim prompt never
+    /// wait on it — the panel and 🎓 marks pop in when the result lands
+    /// (typically a few ms; worst measured ~50 ms).
+    private func scheduleCoachAdvice() {
+        coachTask?.cancel()
+        guard coachEnabled, state != nil else {
+            clearCoach()
+            return
+        }
+        coachTask = Task { [weak self] in
+            await self?.refreshCoachAdvice()
+        }
     }
 
     /// Recomputes the recommendation for the human's current decision. Pure
@@ -474,7 +492,7 @@ final class GameViewModel {
 
             case .readyToDiscard(let seat):
                 if seat == humanSeat {
-                    await refreshCoachAdvice()
+                    scheduleCoachAdvice()
                     return
                 }
                 guard let action = await botDecision(for: seat) else { return }
@@ -490,9 +508,9 @@ final class GameViewModel {
                     if claims.isEmpty {
                         await applyAndAnimate(.respond(seat: humanSeat, .pass))
                     } else {
-                        // Advice is ready before the prompt shows, so the
-                        // recommended button renders marked from the start.
-                        await refreshCoachAdvice()
+                        // The prompt shows immediately; the coach's 🎓 mark
+                        // pops in the moment its advice lands.
+                        scheduleCoachAdvice()
                         let response = await promptHumanClaim(discard: discard, claims: claims)
                         await applyAndAnimate(.respond(seat: humanSeat, response))
                     }

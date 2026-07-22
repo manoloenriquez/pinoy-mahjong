@@ -32,6 +32,20 @@ enum TileArt {
         }
     }
 
+    /// Generates and caches every texture up front. Called during menu idle so
+    /// the first board render doesn't pay ~30 image-renderer draws on the main
+    /// thread right when the player expects the deal to start.
+    static func prewarm() {
+        for suit in Suit.allCases {
+            for rank in 1...9 {
+                _ = face(for: .suited(suit, rank))
+            }
+        }
+        _ = face(for: .bonus(0))
+        _ = back
+        _ = flower
+    }
+
     private static func texture(named name: String, draw: (CGContext) -> Void) -> SKTexture {
         if let cached = cache[name] {
             return cached
