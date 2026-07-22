@@ -209,6 +209,9 @@ final class GameScene: SKScene {
         var badgePosition: CGPoint
         /// Where the flower-count badge sits relative to the seat badge.
         var flowerOffset: CGVector
+        /// Center of the player-name label — hand-placed in clear felt near
+        /// the wind badge, clear of tiles, the flower badge, and the turn ring.
+        var namePosition: CGPoint
     }
 
     /// Human (east) at the bottom; counterclockwise turn order runs
@@ -228,7 +231,8 @@ final class GameScene: SKScene {
                 riverOrigin: CGPoint(x: c.x - 90 * s, y: c.y - 64 * s),
                 rotation: 0,
                 badgePosition: CGPoint(x: 44 * s, y: 124 * s),
-                flowerOffset: CGVector(dx: 42 * s, dy: 0)
+                flowerOffset: CGVector(dx: 42 * s, dy: 0),
+                namePosition: CGPoint(x: 78 * s, y: 104 * s)
             )
         case 1:
             // River origin sits at c.y - 20, not symmetric with the left seat:
@@ -243,7 +247,9 @@ final class GameScene: SKScene {
                 riverOrigin: CGPoint(x: c.x + 108 * s, y: c.y - 20 * s),
                 rotation: .pi / 2,
                 badgePosition: CGPoint(x: w - 60 * s, y: 158 * s),
-                flowerOffset: CGVector(dx: 0, dy: -20 * s)
+                flowerOffset: CGVector(dx: 0, dy: -20 * s),
+                // Below the badge — the flower badge sits above it (dy -20).
+                namePosition: CGPoint(x: w - 60 * s, y: 180 * s)
             )
         case 2:
             // Nudged away from center so the right seat's raised river keeps
@@ -254,7 +260,8 @@ final class GameScene: SKScene {
                 riverOrigin: CGPoint(x: c.x + 90 * s, y: c.y + 72 * s),
                 rotation: .pi,
                 badgePosition: CGPoint(x: c.x + 210 * s, y: h - 44 * s),
-                flowerOffset: CGVector(dx: 46 * s, dy: 0)
+                flowerOffset: CGVector(dx: 46 * s, dy: 0),
+                namePosition: CGPoint(x: c.x + 210 * s, y: h - 64 * s)
             )
         default:
             return SeatFrame(
@@ -263,7 +270,8 @@ final class GameScene: SKScene {
                 riverOrigin: CGPoint(x: c.x - 108 * s, y: c.y + 56 * s),
                 rotation: -.pi / 2,
                 badgePosition: CGPoint(x: 116 * s, y: h - 44 * s),
-                flowerOffset: CGVector(dx: 46 * s, dy: 0)
+                flowerOffset: CGVector(dx: 46 * s, dy: 0),
+                namePosition: CGPoint(x: 116 * s, y: h - 64 * s)
             )
         }
     }
@@ -821,6 +829,24 @@ final class GameScene: SKScene {
             badge.position = f.badgePosition
             infoLayer.addChild(badge)
 
+            // Player name beside the wind badge, single-line and ellipsized so
+            // a long name never wraps ("Marlonlong" → "Marlon…").
+            let nameLabel = SKLabelNode(text: truncatedText(
+                SeatNames.name(for: seat),
+                fontName: "AvenirNext-DemiBold",
+                fontSize: 12 * bs,
+                maxWidth: 80 * bs
+            ))
+            nameLabel.fontName = "AvenirNext-DemiBold"
+            nameLabel.fontSize = 12 * bs
+            nameLabel.fontColor = seat == state.turn
+                ? SKColor(red: 1, green: 0.85, blue: 0.3, alpha: 1)
+                : SKColor(white: 1, alpha: 0.7)
+            nameLabel.verticalAlignmentMode = .center
+            nameLabel.horizontalAlignmentMode = .center
+            nameLabel.position = f.namePosition
+            infoLayer.addChild(nameLabel)
+
             let flowers = state[seat].flowerCount
             if flowers > 0 {
                 let flowerBadge = SKLabelNode(text: "花×\(flowers)")
@@ -875,6 +901,23 @@ final class GameScene: SKScene {
         let action = SKAction.move(to: point, duration: duration)
         action.timingMode = .easeOut
         return action
+    }
+
+    /// SKLabelNode doesn't ellipsize, so trim characters and append `…` until
+    /// the measured width fits `maxWidth`. Only a handful of labels per render,
+    /// so the throwaway measuring node is cheap.
+    private func truncatedText(_ text: String, fontName: String, fontSize: CGFloat, maxWidth: CGFloat) -> String {
+        let measure = SKLabelNode(text: text)
+        measure.fontName = fontName
+        measure.fontSize = fontSize
+        if measure.frame.width <= maxWidth { return text }
+        var trimmed = text
+        while !trimmed.isEmpty {
+            trimmed.removeLast()
+            measure.text = trimmed + "…"
+            if measure.frame.width <= maxWidth { return trimmed + "…" }
+        }
+        return "…"
     }
 }
 

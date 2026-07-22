@@ -45,14 +45,18 @@ final class MultipeerTransport: NSObject, GameTransport {
     /// Peer-key → live MCPeerID, for targeted sends and invitations.
     private var knownPeers: [String: MCPeerID] = [:]
 
-    init(mode: Mode) {
+    /// `displayName` is the player's chosen name; blank falls back to the
+    /// device name so there's always something to show.
+    init(mode: Mode, displayName: String) {
         self.mode = mode
-        let deviceName = String(UIDevice.current.name.prefix(40))
-        self.displayName = deviceName
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chosen = trimmed.isEmpty ? UIDevice.current.name : trimmed
+        let name = String(chosen.prefix(40))
+        self.displayName = name
         // MCPeerID display names must be unique in a session; two identically
         // named iPhones would otherwise collide. The suffix never shows in UI
         // (rosters use the clean name from `hello`).
-        self.myPeerID = MCPeerID(displayName: "\(deviceName)#\(UUID().uuidString.prefix(4))")
+        self.myPeerID = MCPeerID(displayName: "\(name)#\(UUID().uuidString.prefix(4))")
         self.session = MCSession(peer: myPeerID, securityIdentity: nil, encryptionPreference: .required)
         super.init()
         session.delegate = self

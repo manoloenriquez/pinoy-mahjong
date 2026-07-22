@@ -118,8 +118,9 @@ struct GameContainerView: View {
                 // Running session tally.
                 HStack(spacing: 10) {
                     ForEach(Seat.allCases, id: \.self) { seat in
-                        Text("\(SeatNames.name(for: seat)) \(viewModel.markers[seat.rawValue])")
+                        Text("\(SeatNames.shortName(for: seat)) \(viewModel.markers[seat.rawValue])")
                             .font(.caption2.bold().monospacedDigit())
+                            .lineLimit(1)
                     }
                 }
                 .padding(.horizontal, 12)

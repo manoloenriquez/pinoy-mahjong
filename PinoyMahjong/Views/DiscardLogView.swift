@@ -39,9 +39,10 @@ struct DiscardLogView: View {
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(.white.opacity(0.45))
                                     .frame(width: 24, alignment: .trailing)
-                                Text("\(SeatNames.name(for: entry.seat)) — \(entry.tile.displayName)")
+                                Text("\(SeatNames.shortName(for: entry.seat)) — \(entry.tile.displayName)")
                                     .font(.caption)
                                     .foregroundStyle(position == 0 ? .yellow : .white.opacity(0.9))
+                                    .lineLimit(1)
                             }
                         }
                     }

@@ -9,8 +9,9 @@ struct WinSheetView: View {
         VStack(spacing: 18) {
             switch outcome {
             case .won(let seat, let score, _):
-                Text(seat == viewModel.localSeat ? "You win! 🎉" : "\(SeatNames.name(for: seat)) wins")
+                Text(seat == viewModel.localSeat ? "You win! 🎉" : "\(SeatNames.shortName(for: seat)) wins")
                     .font(.largeTitle.bold())
+                    .lineLimit(1)
 
                 VStack(spacing: 8) {
                     row("Win type", score.winType == .bunot ? "Búnot (self-draw)" : "Tódas (off a discard)")
@@ -34,9 +35,10 @@ struct WinSheetView: View {
             HStack(spacing: 18) {
                 ForEach(Seat.allCases, id: \.self) { seat in
                     VStack(spacing: 2) {
-                        Text(SeatNames.name(for: seat))
+                        Text(SeatNames.shortName(for: seat))
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                         Text("\(viewModel.markers[seat.rawValue])")
                             .font(.headline.monospacedDigit())
                     }

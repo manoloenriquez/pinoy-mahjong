@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct MainMenuView: View {
-    let viewModel: GameViewModel
+    @Bindable var viewModel: GameViewModel
     let onMultiplayer: (LobbyViewModel.Mode) -> Void
 
     private let gold = Color(red: 0.95, green: 0.75, blue: 0.25)
@@ -77,6 +77,23 @@ struct MainMenuView: View {
                         )
                         .foregroundStyle(viewModel.hasSavedSession ? Color.white : goldText)
                 }
+
+                // Your display name — what other players see at your seat in
+                // multiplayer (blank falls back to the device name). Bound
+                // straight to the persisted pref.
+                TextField(text: $viewModel.playerName) {
+                    Text("Your name").foregroundStyle(.white.opacity(0.4))
+                }
+                .textFieldStyle(.plain)
+                .multilineTextAlignment(.center)
+                .font(.subheadline.bold())
+                .foregroundStyle(.white)
+                .submitLabel(.done)
+                .textInputAutocapitalization(.words)
+                .autocorrectionDisabled()
+                .frame(width: 220)
+                .padding(.vertical, compact ? 8 : 10)
+                .background(.white.opacity(0.12), in: Capsule())
 
                 // Local multiplayer over Wi-Fi/Bluetooth: host a table or
                 // join a nearby one. Bots fill any empty seats.

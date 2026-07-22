@@ -103,6 +103,19 @@ final class GameViewModel {
         GameSpeed(rawValue: UserDefaults.standard.string(forKey: "gameSpeed") ?? "") ?? .normal
     }()
 
+    /// The player's chosen display name — what other devices show at this
+    /// player's seat in multiplayer. Blank falls back to the device name at
+    /// the transport. Stored var (not a setter) so the menu TextField can bind
+    /// two-way; the didSet caps length and persists. Trimming is deferred to
+    /// point-of-use so a space typed mid-name isn't eaten. Mutating the
+    /// property inside its own didSet does not re-trigger the observer.
+    var playerName: String = UserDefaults.standard.string(forKey: "playerName") ?? "" {
+        didSet {
+            if playerName.count > 20 { playerName = String(playerName.prefix(20)) }
+            UserDefaults.standard.set(playerName, forKey: "playerName")
+        }
+    }
+
     /// Beginner mode: the coach recommends moves and drops one-time tips.
     /// UI preference (UserDefaults), display-only, default off.
     private(set) var coachEnabled = UserDefaults.standard.bool(forKey: "coachEnabled")

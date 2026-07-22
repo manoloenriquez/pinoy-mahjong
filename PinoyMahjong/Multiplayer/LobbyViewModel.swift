@@ -45,9 +45,9 @@ final class LobbyViewModel {
         transport.localPeerID
     }
 
-    init(mode: Mode) {
+    init(mode: Mode, playerName: String) {
         self.mode = mode
-        self.transport = MultipeerTransport(mode: mode == .host ? .host : .joiner)
+        self.transport = MultipeerTransport(mode: mode == .host ? .host : .joiner, displayName: playerName)
         wireTransport()
         if mode == .host {
             rebuildRoster()

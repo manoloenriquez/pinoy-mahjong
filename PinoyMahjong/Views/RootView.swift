@@ -35,7 +35,7 @@ struct RootView: View {
     }
 
     private func openLobby(_ mode: LobbyViewModel.Mode) {
-        let lobby = LobbyViewModel(mode: mode)
+        let lobby = LobbyViewModel(mode: mode, playerName: viewModel.playerName)
         lobby.onStartGame = { config, transport, isHost in
             viewModel.startMultiplayerGame(config: config, transport: transport, isHost: isHost)
             self.lobby = nil
@@ -96,5 +96,13 @@ enum SeatNames {
 
     static func name(for seat: Seat) -> String {
         names[seat] ?? "—"
+    }
+
+    /// Compact form for chips and on-board labels: capped with a trailing
+    /// ellipsis so a long name never wraps ("Marlonlong" → "Marlon…"). Full
+    /// `name(for:)` stays for prose (e.g. ActionPhrases).
+    static func shortName(for seat: Seat, max: Int = 10) -> String {
+        let full = name(for: seat)
+        return full.count > max ? String(full.prefix(max)) + "…" : full
     }
 }
