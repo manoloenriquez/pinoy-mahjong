@@ -10,7 +10,8 @@ struct CoachView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text("🎓")
+                Image(systemName: "graduationcap.fill")
+                    .accessibilityHidden(true)
                 Text(CoachPhrases.headline(for: advice))
                     .font(.subheadline.bold())
             }
@@ -20,10 +21,14 @@ struct CoachView: View {
                 .fixedSize(horizontal: false, vertical: true)
             if let tip {
                 Divider().overlay(.white.opacity(0.25))
-                Text("💡 \(tip)")
-                    .font(.caption2.italic())
-                    .foregroundStyle(.white.opacity(0.75))
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Image(systemName: "lightbulb.fill")
+                        .accessibilityHidden(true)
+                    Text(tip)
+                }
+                .font(.caption2.italic())
+                .foregroundStyle(.white.opacity(0.75))
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(12)

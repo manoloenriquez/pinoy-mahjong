@@ -1,7 +1,7 @@
 import Foundation
 
 public enum Ambition: String, Codable, Sendable, CaseIterable, Hashable {
-    case bunot, todas, allChow, allPung, allUp, escalera, noFlower
+    case bunot, todas, robbedKang, allChow, allPung, allUp, escalera, noFlower
 }
 
 /// Game context an ambition may depend on beyond the decomposition itself.
@@ -20,7 +20,11 @@ public struct AmbitionContext: Sendable, Equatable {
 public enum Ambitions {
     public static func detect(decomposition: WinDecomposition, context: AmbitionContext) -> [Ambition] {
         var result: [Ambition] = []
-        result.append(context.winType == .bunot ? .bunot : .todas)
+        switch context.winType {
+        case .bunot: result.append(.bunot)
+        case .todas: result.append(.todas)
+        case .robbedKang: result.append(.robbedKang)
+        }
         let sets = decomposition.sets
         if sets.allSatisfy({ $0.kind == .chow }) {
             result.append(.allChow)

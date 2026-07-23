@@ -39,9 +39,12 @@ final class MultipeerTransport: NSObject, GameTransport {
     }
 
     private let myPeerID: MCPeerID
-    private let session: MCSession
-    private var advertiser: MCNearbyServiceAdvertiser?
-    private var browser: MCNearbyServiceBrowser?
+    // `nonisolated(unsafe)`: MC types predate Sendable but are internally
+    // thread-safe; every live mutation happens on the main actor (the class
+    // is @MainActor) and the only nonisolated reader is deinit's teardown.
+    nonisolated(unsafe) private let session: MCSession
+    nonisolated(unsafe) private var advertiser: MCNearbyServiceAdvertiser?
+    nonisolated(unsafe) private var browser: MCNearbyServiceBrowser?
     /// Peer-key → live MCPeerID, for targeted sends and invitations.
     private var knownPeers: [String: MCPeerID] = [:]
 
@@ -103,6 +106,18 @@ final class MultipeerTransport: NSObject, GameTransport {
         try? session.send(data, toPeers: targets, with: .reliable)
     }
 
+    /// Joiner-only: leave the current session (rejected, or the game started
+    /// without us) but keep browsing so another table can still be joined.
+    /// Without leaving, a rejected device stays in the host's
+    /// `connectedPeers` and receives every subsequent broadcast — including
+    /// `start`, the ghost-east entry path.
+    func leaveSession() {
+        session.disconnect()
+        if mode == .joiner {
+            browser?.startBrowsingForPeers()
+        }
+    }
+
     func disconnect() {
         advertiser?.stopAdvertisingPeer()
         browser?.stopBrowsingForPeers()
@@ -110,6 +125,15 @@ final class MultipeerTransport: NSObject, GameTransport {
         browser = nil
         session.disconnect()
         knownPeers.removeAll()
+    }
+
+    deinit {
+        // Belt-and-braces: callers own teardown via disconnect(), but a
+        // deallocated transport must not leave the radio advertising or the
+        // session half-open.
+        advertiser?.stopAdvertisingPeer()
+        browser?.stopBrowsingForPeers()
+        session.disconnect()
     }
 
     // MARK: - Main-actor handlers (hopped from MC's queues)

@@ -53,21 +53,28 @@ struct SessionState: Codable, Sendable {
 }
 
 enum SessionStore {
-    private static var fileURL: URL {
+    /// Resolve and create the support directory once. SwiftUI asks
+    /// `hasSession` several times while laying out the menu; doing filesystem
+    /// setup on every read needlessly adds work to that hot path.
+    private static let fileURL: URL = {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let directory = support.appendingPathComponent("PinoyMahjong", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory.appendingPathComponent("session.json")
-    }
+    }()
 
     static func save(_ session: SessionState) {
-        guard let data = try? JSONEncoder().encode(session) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        PerformanceTrace.measure("Session Save") {
+            guard let data = try? JSONEncoder().encode(session) else { return }
+            try? data.write(to: fileURL, options: .atomic)
+        }
     }
 
     static func load() -> SessionState? {
-        guard let data = try? Data(contentsOf: fileURL) else { return nil }
-        return try? JSONDecoder().decode(SessionState.self, from: data)
+        PerformanceTrace.measure("Session Load") {
+            guard let data = try? Data(contentsOf: fileURL) else { return nil }
+            return try? JSONDecoder().decode(SessionState.self, from: data)
+        }
     }
 
     static func clear() {

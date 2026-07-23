@@ -18,18 +18,18 @@ struct RootView: View {
                     MainMenuView(viewModel: viewModel) { mode in
                         openLobby(mode)
                     }
-                    .transition(.opacity)
                     // Warm the SpriteKit/Metal pipeline and the tile-texture
                     // cache while the player reads the menu, so New Game goes
                     // straight to the deal instead of a cold-start stall.
                     .background(WarmupView())
                 }
             } else {
+                // Deliberately no menu↔game crossfade: animating opacity over
+                // the SpriteKit view during its warm-start reads as a stutter,
+                // and the deal animation is the transition.
                 GameContainerView(viewModel: viewModel)
-                    .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.3), value: viewModel.state == nil)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
     }

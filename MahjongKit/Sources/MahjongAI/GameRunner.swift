@@ -63,7 +63,8 @@ public enum GameRunner {
         switch state.phase {
         case .readyToDraw(let seat), .readyToDiscard(let seat):
             return seat
-        case .awaitingClaims(_, let by, let responses):
+        case .awaitingClaims(_, let by, let responses),
+             .awaitingKangRob(_, let by, let responses):
             var seat = by.next
             for _ in 0..<3 {
                 if responses[seat] == nil { return seat }

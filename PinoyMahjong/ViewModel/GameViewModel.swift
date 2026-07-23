@@ -14,7 +14,7 @@ protocol BoardRenderer: AnyObject {
     func animate(from old: GameState, to new: GameState, events: [GameEvent]) async
     /// Snap the board to match `state` (no animation), including the human's
     /// current tile selection.
-    func sync(_ state: GameState, selected: Tile?)
+    func sync(_ state: GameState, selected: HandTileSlot?)
     /// Push view-only display concerns. Never carries authoritative game state.
     func updateDisplay(_ display: BoardDisplay)
 }
@@ -25,7 +25,7 @@ protocol BoardRenderer: AnyObject {
 struct BoardDisplay: Equatable {
     var sortMode: HandSortMode
     var lastDiscard: DiscardRef?
-    var drawnTile: Tile?
+    var drawnTileIndex: Int?
     var coachTile: Tile?
     var speed: GameSpeed
 }
@@ -64,9 +64,13 @@ final class GameViewModel {
 
     /// Claim prompt shown to the human during a claim window.
     struct ClaimPrompt: Identifiable {
+        enum Source: Equatable { case discard, addedKang }
         let id = UUID()
         let discard: Tile
         let claims: [Claim]
+        let source: Source
+        /// Who discarded / is upgrading — so the prompt can name them.
+        let by: Seat
     }
     private(set) var claimPrompt: ClaimPrompt?
     private var claimContinuation: CheckedContinuation<ClaimResponse, Never>?
@@ -82,7 +86,8 @@ final class GameViewModel {
 
     /// Tap-to-select: first tap lifts the tile, Discard (or a second tap on
     /// the same tile) commits.
-    private(set) var selectedTile: Tile?
+    private(set) var selectedHandTile: HandTileSlot?
+    var selectedTile: Tile? { selectedHandTile?.tile }
 
     /// Hand display order — a UI preference persisted in UserDefaults,
     /// deliberately outside GameState/SessionState.
@@ -139,7 +144,7 @@ final class GameViewModel {
     /// the turn ends. Display state from events only — GameState doesn't mark
     /// which concealed tile arrived last — so it isn't persisted: after a
     /// mid-turn resume the hand renders fully merged (flagged simplification).
-    private(set) var lastDrawnTile: Tile?
+    private(set) var lastDrawnTileIndex: Int?
 
     /// Log rows resolved through GameState (newest first). Refs that no longer
     /// resolve are skipped defensively — content can never drift from engine
@@ -158,7 +163,7 @@ final class GameViewModel {
     private(set) var winHaptic = 0
     private(set) var drawTick = 0
 
-    weak var renderer: (any BoardRenderer)?
+    private(set) weak var renderer: (any BoardRenderer)?
 
     private var controls: [Seat: SeatControl] = [:]
     private var loopTask: Task<Void, Never>?
@@ -193,6 +198,12 @@ final class GameViewModel {
     private var resyncPending = false
     /// Host: the suspended advance() waiting on a remote seat's proposal.
     private var remoteWaiter: (seat: Seat, continuation: CheckedContinuation<Action?, Never>)?
+    /// Host: one early proposal held until the loop reaches that seat's turn
+    /// (the peer's input unlocks before the host's animation finishes).
+    private var bufferedProposal: (peerID: String, seat: Seat, action: Action)?
+    /// Peer: liveness guard for the one-shot `awaitingCommit`/`resyncPending`
+    /// flags — a silently dropped send must never freeze input forever.
+    private var netWatchdog: Task<Void, Never>?
     /// Seats played by remote humans, for the waiting indicator.
     private var remoteHumanSeats: Set<Seat> = []
     /// Transient banner: "<name> disconnected — a bot takes over".
@@ -255,12 +266,14 @@ final class GameViewModel {
     }
 
     var humanCanDeclareWin: Bool {
-        guard let state else { return false }
+        // `!awaitingCommit` matches isHumanTurn: a peer's proposal in flight
+        // locks all inputs, or a double-tap turns into a spurious resync.
+        guard let state, !awaitingCommit else { return false }
         return Reducer.legalActions(in: state, for: localSeat, rules: rules).contains(.declareWin)
     }
 
     var humanKangOptions: [Tile] {
-        guard let state else { return [] }
+        guard let state, !awaitingCommit else { return [] }
         return Reducer.legalActions(in: state, for: localSeat, rules: rules).compactMap {
             if case .declareKang(let tile) = $0 { tile } else { nil }
         }
@@ -273,12 +286,29 @@ final class GameViewModel {
     /// animation and pick up exactly where play left off.
     private var resumedMidHand = false
 
+    /// Installs the board renderer and performs the one initial presentation
+    /// appropriate for the current state. A fresh hand gets the deal; a
+    /// restored or already-running hand gets one static sync. Repeated
+    /// SwiftUI appearances of the same SpriteKit scene are a no-op.
+    func attachRenderer(_ renderer: any BoardRenderer) {
+        if let current = self.renderer, current === renderer {
+            return
+        }
+        self.renderer = renderer
+        if handStarted {
+            syncRenderer()
+        } else {
+            beginPlayIfReady()
+        }
+    }
+
     func startNewGame(seed: UInt64 = UInt64.random(in: .min ... .max)) {
+        PerformanceTrace.beginStartup(.newGame)
         cancelLoop()
         teardownMultiplayer()
         localSeat = .east
         outcome = nil
-        selectedTile = nil
+        selectedHandTile = nil
         claimPrompt = nil
         handStarted = false
         resumedMidHand = false
@@ -288,13 +318,15 @@ final class GameViewModel {
         dealPasses = 0
         lastSettledDiscard = nil
         discardLog = []
-        lastDrawnTile = nil
+        lastDrawnTileIndex = nil
         humanPendingClaim = nil
         claimLostNotice = nil
         clearCoach()
         sessionDifficulty = difficulty
         buildControls(for: sessionDifficulty)
-        state = GameState.newGame(seed: seed, rules: rules)
+        state = PerformanceTrace.measure("Game Creation") {
+            GameState.newGame(seed: seed, rules: rules)
+        }
         saveSession()
         beginPlayIfReady()
     }
@@ -328,14 +360,14 @@ final class GameViewModel {
     private func beginNextHand(seed: UInt64, dealer: Seat, roundWind: Seat) {
         cancelLoop()
         outcome = nil
-        selectedTile = nil
+        selectedHandTile = nil
         claimPrompt = nil
         handStarted = false
         resumedMidHand = false
         outcomeRecorded = false
         lastSettledDiscard = nil
         discardLog = []
-        lastDrawnTile = nil
+        lastDrawnTileIndex = nil
         humanPendingClaim = nil
         claimLostNotice = nil
         awaitingCommit = false
@@ -347,14 +379,18 @@ final class GameViewModel {
 
     /// Restores the saved session (if any) and continues the hand in place.
     func resumeSavedSession() {
-        guard let session = SessionStore.load() else { return }
+        PerformanceTrace.beginStartup(.resume)
+        guard let session = SessionStore.load() else {
+            PerformanceTrace.cancelStartup()
+            return
+        }
         cancelLoop()
         teardownMultiplayer()
         localSeat = .east
         markers = session.markers
         handsPlayed = session.handsPlayed
         dealPasses = session.dealPasses
-        selectedTile = nil
+        selectedHandTile = nil
         claimPrompt = nil
         handStarted = false
         resumedMidHand = true
@@ -371,7 +407,7 @@ final class GameViewModel {
             discardLog = session.discardLog
             lastSettledDiscard = session.discardLog.last
         }
-        lastDrawnTile = nil
+        lastDrawnTileIndex = nil
         clearCoach()
         sessionDifficulty = session.difficulty
         buildControls(for: sessionDifficulty)
@@ -391,6 +427,20 @@ final class GameViewModel {
     /// with the agreed configuration. Every device (host and peers) builds
     /// the identical opening state from the shared seed.
     func startMultiplayerGame(config: GameConfig, transport: any GameTransport, isHost: Bool) {
+        // Ghost-east guard: never enter a table this device isn't seated at.
+        // Without it, an unseated joiner (rejected-but-still-connected, or a
+        // start racing its hello) would keep the default `.east` localSeat —
+        // the HOST's seat — and render the host's concealed hand as its own.
+        // The lobby also guards this; here is the last line of defense.
+        if !isHost {
+            let seated = config.seats.values.contains {
+                if case .peer(let id, _) = $0 { id == transport.localPeerID } else { false }
+            }
+            guard seated else {
+                transport.disconnect()
+                return
+            }
+        }
         cancelLoop()
         teardownMultiplayer()
 
@@ -437,7 +487,7 @@ final class GameViewModel {
         // games are never saved; the guard in saveSession protects any
         // existing solo save from being clobbered).
         outcome = nil
-        selectedTile = nil
+        selectedHandTile = nil
         claimPrompt = nil
         handStarted = false
         resumedMidHand = false
@@ -447,7 +497,7 @@ final class GameViewModel {
         dealPasses = 0
         lastSettledDiscard = nil
         discardLog = []
-        lastDrawnTile = nil
+        lastDrawnTileIndex = nil
         humanPendingClaim = nil
         claimLostNotice = nil
         clearCoach()
@@ -470,6 +520,9 @@ final class GameViewModel {
         applyQueue = []
         awaitingCommit = false
         resyncPending = false
+        bufferedProposal = nil
+        netWatchdog?.cancel()
+        netWatchdog = nil
         disconnectNotice = nil
         multiplayerEnded = nil
     }
@@ -490,20 +543,36 @@ final class GameViewModel {
     private func handleNetAsHost(_ message: NetMessage, from peerID: String) {
         switch message {
         case .propose(let action, _):
-            // Accept only the exact move the loop is waiting on: right peer,
-            // right seat, and the engine must vet it. Anything else is stale
-            // (a race with a bot takeover or a resync) — reject so the peer
-            // unlocks its input.
-            guard let state,
-                  let seat = peerSeats[peerID],
-                  let waiter = remoteWaiter, waiter.seat == seat,
-                  GameRunner.actingSeat(in: state) == seat,
-                  case .applied = Reducer.apply(action, to: state, rules: rules) else {
+            func reject() {
                 transport?.send(.rejected(seq: netSeq, reason: "Illegal or stale move"), to: peerID)
+            }
+            // The engine's claim handler takes the seat from the ACTION
+            // payload, so bind it to the proposing peer's own seat — one
+            // client must never answer for another.
+            guard let state, let seat = peerSeats[peerID] else {
+                reject()
                 return
             }
-            remoteWaiter = nil
-            waiter.continuation.resume(returning: action)
+            if case .respond(let actionSeat, _) = action, actionSeat != seat {
+                reject()
+                return
+            }
+            guard GameRunner.actingSeat(in: state) == seat,
+                  case .applied = Reducer.apply(action, to: state, rules: rules) else {
+                reject()
+                return
+            }
+            if let waiter = remoteWaiter, waiter.seat == seat {
+                remoteWaiter = nil
+                waiter.continuation.resume(returning: action)
+            } else {
+                // The waiter installs only after the host finishes animating
+                // the previous commit, but the peer's input unlocks when its
+                // own animation STARTS — a quick move legitimately arrives
+                // early. Hold it for `remoteAction` instead of rejecting a
+                // legal move into a gratuitous resync.
+                bufferedProposal = (peerID: peerID, seat: seat, action: action)
+            }
 
         case .resyncRequest:
             sendResync(to: peerID)
@@ -563,6 +632,9 @@ final class GameViewModel {
             guard let seat = peerSeats[peerID] else { return }
             peerSeats[peerID] = nil
             remoteHumanSeats.remove(seat)
+            if bufferedProposal?.peerID == peerID {
+                bufferedProposal = nil
+            }
             let name = SeatNames.name(for: seat)
             controls[seat] = .bot(BotPlayer(
                 aggressiveness: sessionDifficulty.botAggressiveness,
@@ -626,6 +698,9 @@ final class GameViewModel {
                 beginNextHand(seed: seed, dealer: dealer, roundWind: roundWind)
             }
         }
+        // A cancelled drain (snapshot landed mid-animation) must not touch
+        // ownership: a successor drain may already be running.
+        guard !Task.isCancelled else { return }
         applyTask = nil
         reactToState()
     }
@@ -635,13 +710,13 @@ final class GameViewModel {
     /// discard turn is already driven reactively by `isHumanTurn`).
     private func reactToState() {
         guard isPeer, let state, applyQueue.isEmpty, !awaitingCommit else { return }
-        if case .awaitingClaims(let discard, let by, _) = state.phase,
+        if let pending = pendingClaim(in: state),
            GameRunner.actingSeat(in: state) == localSeat {
-            let claims = Reducer.legalClaims(for: localSeat, discard: discard, by: by, state: state, rules: rules)
+            let claims = responseClaims(in: state, tile: pending.tile, by: pending.by)
             if claims.isEmpty {
                 proposeToHost(.respond(seat: localSeat, .pass))
             } else if claimPrompt == nil {
-                claimPrompt = ClaimPrompt(discard: discard, claims: claims)
+                claimPrompt = ClaimPrompt(discard: pending.tile, claims: claims, source: pending.source, by: pending.by)
             }
         }
     }
@@ -650,12 +725,32 @@ final class GameViewModel {
         guard case .peer(let transport) = role, let hostPeerID else { return }
         awaitingCommit = true
         transport.send(.propose(action: action, seq: commitLog.nextSeq), to: hostPeerID)
+        armNetWatchdog()
     }
 
     private func requestResync() {
         guard case .peer(let transport) = role, let hostPeerID, !resyncPending else { return }
         resyncPending = true
         transport.send(.resyncRequest, to: hostPeerID)
+        armNetWatchdog()
+    }
+
+    /// The transport's sends are best-effort (a momentary `connectedPeers`
+    /// flap drops them silently), and `awaitingCommit`/`resyncPending` are
+    /// one-shot flags cleared only by a reply. If no reply lands in time,
+    /// clear them and ask for a fresh snapshot rather than freezing input
+    /// forever; re-arm to guard the retry itself.
+    private func armNetWatchdog() {
+        netWatchdog?.cancel()
+        netWatchdog = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled, let self, self.isPeer else { return }
+            if self.awaitingCommit || self.resyncPending {
+                self.awaitingCommit = false
+                self.resyncPending = false
+                self.requestResync()
+            }
+        }
     }
 
     private func sendResync(to peerID: String) {
@@ -672,6 +767,13 @@ final class GameViewModel {
     }
 
     private func applySnapshot(_ snapshot: SyncSnapshot) {
+        // Kill any in-flight apply/deal task first: its suspended frame would
+        // otherwise resume over the snapshot state, fail the checksum
+        // comparison, and trigger a second, spurious resync round-trip.
+        applyTask?.cancel()
+        applyTask = nil
+        loopTask?.cancel()
+        loopTask = nil
         resyncPending = false
         applyQueue.removeAll()
         commitLog.reset(nextSeq: snapshot.nextSeq)
@@ -681,16 +783,20 @@ final class GameViewModel {
         dealPasses = snapshot.dealPasses
         discardLog = snapshot.discardLog.map { DiscardRef(seat: $0.seat, index: $0.index) }
         lastSettledDiscard = snapshot.lastSettledDiscard.map { DiscardRef(seat: $0.seat, index: $0.index) }
-        lastDrawnTile = nil
-        selectedTile = nil
+        lastDrawnTileIndex = nil
+        selectedHandTile = nil
         claimPrompt = nil
         awaitingCommit = false
         handStarted = true
-        // The snapshot's markers already include any finished-hand bookkeeping.
+        // The snapshot's markers already include any finished-hand bookkeeping
+        // (the host books before its win animation). For an unfinished state,
+        // clear the flag — this device may have wrongly booked a diverged
+        // finish just before requesting this resync.
         if case .finished(let result) = snapshot.state.phase {
             outcomeRecorded = true
             outcome = result
         } else {
+            outcomeRecorded = false
             outcome = nil
         }
         syncRenderer()
@@ -756,7 +862,7 @@ final class GameViewModel {
         localSeat = .east
         state = nil
         outcome = nil
-        selectedTile = nil
+        selectedHandTile = nil
         claimPrompt = nil
         clearCoach()
     }
@@ -852,6 +958,8 @@ final class GameViewModel {
         let key: String
         if case .awaitingClaims = state.phase {
             key = "claims"
+        } else if case .awaitingKangRob = state.phase {
+            key = "kangrob"
         } else if case .declareKang = advice?.move {
             key = "kang"
         } else {
@@ -864,33 +972,47 @@ final class GameViewModel {
         return text
     }
 
-    func tileTapped(_ tile: Tile) {
+    func tileTapped(_ slot: HandTileSlot) {
         guard isHumanTurn else { return }
-        if selectedTile == tile {
+        if selectedHandTile == slot {
             confirmDiscard()
         } else {
-            selectedTile = tile
+            selectedHandTile = slot
             syncRenderer()
         }
     }
 
+    /// Compatibility entry point for non-visual callers. The scene always
+    /// supplies exact slot identity; tests and accessibility-style callers
+    /// that only have a value select the first matching displayed slot.
+    func tileTapped(_ tile: Tile) {
+        guard let state else { return }
+        let slots = HandPresentation.slots(
+            concealed: state[localSeat].concealed,
+            drawnIndex: lastDrawnTileIndex,
+            sortMode: sortMode
+        )
+        guard let slot = slots.first(where: { $0.tile == tile }) else { return }
+        tileTapped(slot)
+    }
+
     func confirmDiscard() {
-        guard isHumanTurn, let tile = selectedTile, let state,
+        guard isHumanTurn, let tile = selectedHandTile?.tile, let state,
               Reducer.legalActions(in: state, for: localSeat, rules: rules).contains(.discard(tile)) else { return }
-        selectedTile = nil
+        selectedHandTile = nil
         discardHaptic += 1
         commitHumanAction(.discard(tile))
     }
 
     func declareWin() {
         guard humanCanDeclareWin else { return }
-        selectedTile = nil
+        selectedHandTile = nil
         commitHumanAction(.declareWin)
     }
 
     func declareKang(_ tile: Tile) {
         guard humanKangOptions.contains(tile) else { return }
-        selectedTile = nil
+        selectedHandTile = nil
         claimHaptic += 1
         commitHumanAction(.declareKang(tile))
     }
@@ -964,17 +1086,23 @@ final class GameViewModel {
                     await applyAndAnimate(action, delay: .random(in: 0.25...0.45) * speed.multiplier)
                 }
 
-            case .awaitingClaims(let discard, let by, _):
+            case .awaitingClaims(let discard, let by, _),
+                 .awaitingKangRob(let discard, let by, _):
                 guard let responder = GameRunner.actingSeat(in: state) else { return }
                 if responder == localSeat {
-                    let claims = Reducer.legalClaims(for: localSeat, discard: discard, by: by, state: state, rules: rules)
+                    let claims = responseClaims(in: state, tile: discard, by: by)
                     if claims.isEmpty {
                         await applyAndAnimate(.respond(seat: localSeat, .pass))
                     } else {
                         // The prompt shows immediately; the coach's 🎓 mark
                         // pops in the moment its advice lands.
                         scheduleCoachAdvice()
-                        let response = await promptHumanClaim(discard: discard, claims: claims)
+                        let source: ClaimPrompt.Source = if case .awaitingKangRob = state.phase {
+                            .addedKang
+                        } else {
+                            .discard
+                        }
+                        let response = await promptHumanClaim(discard: discard, claims: claims, source: source, by: by)
                         await applyAndAnimate(.respond(seat: localSeat, response))
                     }
                 } else if case .remote = controls[responder] {
@@ -988,28 +1116,70 @@ final class GameViewModel {
         }
     }
 
+    private func pendingClaim(in state: GameState) -> (tile: Tile, by: Seat, source: ClaimPrompt.Source)? {
+        switch state.phase {
+        case .awaitingClaims(let tile, let by, _): (tile, by, .discard)
+        case .awaitingKangRob(let tile, let by, _): (tile, by, .addedKang)
+        default: nil
+        }
+    }
+
+    private func responseClaims(in state: GameState, tile: Tile, by: Seat) -> [Claim] {
+        if case .awaitingClaims = state.phase {
+            return Reducer.legalClaims(
+                for: localSeat,
+                discard: tile,
+                by: by,
+                state: state,
+                rules: rules
+            )
+        }
+        return Reducer.legalActions(in: state, for: localSeat, rules: rules).compactMap {
+            if case .respond(_, .claim(let claim)) = $0 { claim } else { nil }
+        }
+    }
+
     /// Host-only: suspend the loop until the peer playing `seat` proposes a
     /// valid action (resumed from `handleNetAsHost`). Returns nil when the
     /// seat's control changed under us (disconnect → bot takeover) or the
     /// loop is being cancelled — the caller just re-reads the state.
     private func remoteAction(for seat: Seat) async -> Action? {
-        await withCheckedContinuation { continuation in
+        // A fast peer may have proposed before this waiter existed — consume
+        // the buffered move (re-vetted against the current state) first.
+        if let buffered = bufferedProposal, buffered.seat == seat {
+            bufferedProposal = nil
+            if let state, GameRunner.actingSeat(in: state) == seat,
+               case .applied = Reducer.apply(buffered.action, to: state, rules: rules) {
+                return buffered.action
+            }
+        }
+        return await withCheckedContinuation { continuation in
             remoteWaiter = (seat, continuation)
         }
     }
 
-    /// Hand-end bookkeeping, run exactly once per hand no matter which path
-    /// noticed the finish (the host/solo loop, or a peer applying commits).
+    /// Marker/hand-count bookkeeping only, run exactly once per hand. Split
+    /// from the presentational part so the host can book the outcome the
+    /// moment the hand-ending action commits — BEFORE the win animation
+    /// await. A resync snapshot served during that animation must carry
+    /// post-bookkeeping markers, or the peer inherits a stale scoreboard it
+    /// can never correct (markers aren't part of GameState, so no checksum
+    /// ever catches the divergence).
+    private func bookOutcomeIfNeeded() {
+        guard let state, case .finished(let result) = state.phase, !outcomeRecorded else { return }
+        outcomeRecorded = true
+        if case .won(let winner, let score, _) = result {
+            markers[winner.rawValue] += score.markers
+        }
+        handsPlayed += 1
+        saveSession()
+    }
+
+    /// Full hand-end handling: bookkeeping (idempotent) plus surfacing the
+    /// result sheet — called after the win animation has played out.
     private func recordOutcomeIfNeeded() {
         guard let state, case .finished(let result) = state.phase else { return }
-        if !outcomeRecorded {
-            outcomeRecorded = true
-            if case .won(let winner, let score, _) = result {
-                markers[winner.rawValue] += score.markers
-            }
-            handsPlayed += 1
-            saveSession()
-        }
+        bookOutcomeIfNeeded()
         outcome = result
         winHaptic += 1
     }
@@ -1041,8 +1211,13 @@ final class GameViewModel {
         }
     }
 
-    private func promptHumanClaim(discard: Tile, claims: [Claim]) async -> ClaimResponse {
-        claimPrompt = ClaimPrompt(discard: discard, claims: claims)
+    private func promptHumanClaim(
+        discard: Tile,
+        claims: [Claim],
+        source: ClaimPrompt.Source = .discard,
+        by: Seat
+    ) async -> ClaimResponse {
+        claimPrompt = ClaimPrompt(discard: discard, claims: claims, source: source, by: by)
         return await withCheckedContinuation { continuation in
             claimContinuation = continuation
         }
@@ -1083,6 +1258,12 @@ final class GameViewModel {
             transport.broadcast(.commit(action: action, seq: netSeq, checksum: MessageCodec.checksum(of: new)))
             netSeq += 1
         }
+        if case .finished = new.phase {
+            // Book scoreboard changes now, before the (long) win animation —
+            // any resync snapshot taken mid-animation must already include
+            // them. The result sheet still waits for recordOutcomeIfNeeded.
+            bookOutcomeIfNeeded()
+        }
         // Discard-history display state: only a settled discard moves the
         // marker and enters the log. A claimed discard never settles, so the
         // previous marker stands (it's still the newest tile on the board).
@@ -1092,16 +1273,16 @@ final class GameViewModel {
                 let ref = DiscardRef(seat: by, index: new[by].discards.count - 1)
                 lastSettledDiscard = ref
                 discardLog.append(ref)
-            case .drew(let seat, let tile) where seat == localSeat:
-                lastDrawnTile = tile
+            case .drew(let seat, _) where seat == localSeat:
+                lastDrawnTileIndex = new[seat].concealed.indices.last
             case .discarded(let seat, _) where seat == localSeat:
-                lastDrawnTile = nil
+                lastDrawnTileIndex = nil
             case .meldExposed(let seat, let meld):
                 if seat == localSeat {
                     // A claim grants the turn without a draw; drop any stale
                     // value so no old tile renders separated. The human's own
                     // claim also just succeeded.
-                    lastDrawnTile = nil
+                    lastDrawnTileIndex = nil
                     humanPendingClaim = nil
                 } else if let pending = humanPendingClaim {
                     showClaimLost("\(SeatNames.name(for: seat))'s \(name(of: meld.kind)) beat your \(name(of: pending))")
@@ -1111,10 +1292,6 @@ final class GameViewModel {
                 if seat != localSeat, let pending = humanPendingClaim {
                     showClaimLost("\(SeatNames.name(for: seat))'s Win beat your \(name(of: pending))")
                 }
-                humanPendingClaim = nil
-            case .discardSettled:
-                // Nobody claimed — a pending human claim can't reach here, but
-                // clear defensively.
                 humanPendingClaim = nil
             default:
                 break
@@ -1147,7 +1324,7 @@ final class GameViewModel {
         BoardDisplay(
             sortMode: sortMode,
             lastDiscard: lastSettledDiscard,
-            drawnTile: lastDrawnTile,
+            drawnTileIndex: lastDrawnTileIndex,
             coachTile: coachSuggestedTile,
             speed: speed
         )
@@ -1156,6 +1333,6 @@ final class GameViewModel {
     func syncRenderer() {
         guard let state else { return }
         renderer?.updateDisplay(boardDisplay)
-        renderer?.sync(state, selected: selectedTile)
+        renderer?.sync(state, selected: selectedHandTile)
     }
 }

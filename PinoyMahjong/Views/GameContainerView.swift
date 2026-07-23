@@ -4,6 +4,14 @@ import MahjongCore
 import MahjongAI
 
 struct GameContainerView: View {
+    private struct BoardViewport: Equatable {
+        var size: CGSize
+        var top: CGFloat
+        var left: CGFloat
+        var bottom: CGFloat
+        var right: CGFloat
+    }
+
     @Bindable var viewModel: GameViewModel
     @State private var scene = GameScene(size: CGSize(width: 852, height: 393))
     @State private var showsDiscardLog = false
@@ -15,22 +23,46 @@ struct GameContainerView: View {
             // elements with screen size (down on small phones, up on iPad).
             // Must mirror GameScene.bs exactly so the chrome tracks the tiles.
             let boardScale = min(min(proxy.size.width / 880, proxy.size.height / 400), 1.6)
+            let viewport = BoardViewport(
+                size: proxy.size,
+                top: proxy.safeAreaInsets.top,
+                left: proxy.safeAreaInsets.leading,
+                bottom: proxy.safeAreaInsets.bottom,
+                right: proxy.safeAreaInsets.trailing
+            )
 
             ZStack {
                 SpriteView(scene: scene)
                     .ignoresSafeArea()
+                    .accessibilityIdentifier("game-board")
                     .onAppear {
-                        scene.size = proxy.size
+                        scene.updateViewport(
+                            size: viewport.size,
+                            top: viewport.top,
+                            left: viewport.left,
+                            bottom: viewport.bottom,
+                            right: viewport.right
+                        )
                         scene.localSeat = viewModel.localSeat
-                        scene.onTileTapped = { tile in
-                            viewModel.tileTapped(tile)
+                        // The scene reports the tapped SLOT (position identity,
+                        // not just tile value) — keep the name honest so the
+                        // Tile-taking overload can't silently bind here.
+                        scene.onTileTapped = { slot in
+                            viewModel.tileTapped(slot)
                         }
-                        viewModel.renderer = scene
-                        viewModel.syncRenderer()
-                        viewModel.beginPlayIfReady()
+                        viewModel.attachRenderer(scene)
                     }
 
-                overlayChrome(boardScale: boardScale)
+                overlayChrome(boardScale: boardScale, viewportHeight: proxy.size.height)
+            }
+            .onChange(of: viewport) { _, viewport in
+                scene.updateViewport(
+                    size: viewport.size,
+                    top: viewport.top,
+                    left: viewport.left,
+                    bottom: viewport.bottom,
+                    right: viewport.right
+                )
             }
         }
         .background(Color(red: 0.09, green: 0.30, blue: 0.22).ignoresSafeArea())
@@ -71,8 +103,9 @@ struct GameContainerView: View {
         )
     }
 
-    private func overlayChrome(boardScale: CGFloat) -> some View {
-        VStack {
+    private func overlayChrome(boardScale: CGFloat, viewportHeight: CGFloat) -> some View {
+        ZStack(alignment: .topTrailing) {
+          VStack {
             HStack {
                 Button {
                     if viewModel.isHost {
@@ -185,18 +218,6 @@ struct GameContainerView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
 
-            if showsDiscardLog {
-                HStack {
-                    Spacer()
-                    DiscardLogView(entries: viewModel.discardLogEntries) {
-                        showsDiscardLog = false
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
-
             Spacer()
 
             // The coach panel sits ABOVE the bottom controls in the layout
@@ -204,7 +225,10 @@ struct GameContainerView: View {
             // advising about — no overlap regardless of button count or screen
             // size. The Spacer above absorbs its height, so showing/hiding the
             // coach never shifts the action bar.
-            if viewModel.coachEnabled, let advice = viewModel.coachAdvice {
+            // ClaimPromptView carries the recommendation and its explanation
+            // inline. Hiding the full coach card here avoids stacking two large
+            // overlays over the board for the same decision.
+            if viewModel.coachEnabled, viewModel.claimPrompt == nil, let advice = viewModel.coachAdvice {
                 HStack {
                     CoachView(advice: advice, tip: viewModel.coachTip)
                         .transition(.move(edge: .leading).combined(with: .opacity))
@@ -221,6 +245,20 @@ struct GameContainerView: View {
             } else if viewModel.isHumanTurn {
                 humanActionBar(boardScale: boardScale)
             }
+          }
+
+          // Independent overlay: opening the log no longer consumes the
+          // VStack's flexible height and collapses when Coach is also visible.
+          if showsDiscardLog {
+              DiscardLogView(entries: viewModel.discardLogEntries) {
+                  showsDiscardLog = false
+              }
+              .frame(height: min(250, max(150, viewportHeight * 0.46)))
+              .padding(.trailing, 16)
+              .padding(.top, 50)
+              .transition(.move(edge: .trailing).combined(with: .opacity))
+              .zIndex(10)
+          }
         }
         .animation(.spring(duration: 0.3), value: viewModel.claimPrompt?.id)
         .animation(.spring(duration: 0.25), value: showsDiscardLog)
@@ -272,9 +310,10 @@ struct GameContainerView: View {
             .disabled(viewModel.selectedTile == nil)
         }
         .padding(.leading, 20)
-        // Board-relative: keep clear of the right seat's meld column and float
-        // the bar the same height above the (scaled) hand on every screen.
-        .padding(.trailing, 96 * boardScale)
+        // Keep the Discard control left of both the bottom meld strip and the
+        // right seat's vertical strip. Those lanes can both be occupied late
+        // in a hand, so merely clearing one still produces a crowded pile.
+        .padding(.trailing, 156 * boardScale)
         .padding(.bottom, 112 * boardScale)
     }
 

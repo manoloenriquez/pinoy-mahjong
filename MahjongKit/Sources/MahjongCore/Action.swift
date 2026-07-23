@@ -10,6 +10,6 @@ public enum Action: Codable, Sendable, Equatable, Hashable {
     /// Current seat declares a kang: either four identical concealed copies,
     /// or the drawn fourth tile of that player's own exposed pung.
     case declareKang(Tile)
-    /// A non-discarder's pass/claim during `.awaitingClaims`.
+    /// A non-actor's pass/claim during a discard or added-kang window.
     case respond(seat: Seat, ClaimResponse)
 }

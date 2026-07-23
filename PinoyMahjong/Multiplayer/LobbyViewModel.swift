@@ -36,6 +36,11 @@ final class LobbyViewModel {
     /// north). The host is always east.
     private var joiners: [(id: String, name: String)] = []
     private var started = false
+    /// Joiner-only: the host we invited. Lobby control messages (`roster`,
+    /// `start`, `gameEnded`) are honored ONLY from this peer — every session
+    /// member is mutually connected, so without this binding a fellow joiner
+    /// could push a fake roster or start the game with its own config.
+    private var invitedHostID: String?
 
     var localPlayerName: String {
         transport.displayName
@@ -100,8 +105,18 @@ final class LobbyViewModel {
     func join(hostID: String) {
         guard mode == .join, joinStage == .browsing else { return }
         joinStage = .connecting(hostID: hostID)
+        invitedHostID = hostID
         errorMessage = nil
         transport.invite(hostID)
+    }
+
+    /// Joiner-only: back out of the current table but keep browsing.
+    private func returnToBrowsing(error: String?) {
+        errorMessage = error
+        roster = []
+        joinStage = .browsing
+        invitedHostID = nil
+        transport.leaveSession()
     }
 
     // MARK: - Transport wiring
@@ -131,6 +146,10 @@ final class LobbyViewModel {
     }
 
     private func handle(_ message: NetMessage, from peerID: String) {
+        // Joiners honor lobby control messages only from the invited host.
+        if mode == .join, peerID != invitedHostID {
+            return
+        }
         switch (mode, message) {
         case (.host, .hello(let name, let version)):
             guard version == MessageCodec.protocolVersion else {
@@ -150,13 +169,25 @@ final class LobbyViewModel {
 
         case (.join, .start(let config)):
             guard !started else { return }
+            // Only enter a game we're actually seated at: a rejected-but-
+            // connected joiner, or one whose hello raced the host's Start,
+            // is not in the config — entering anyway would make it a ghost
+            // whose default seat is the HOST's (ghost-east).
+            let seated = config.seats.values.contains {
+                if case .peer(let id, _) = $0 { id == localPeerID } else { false }
+            }
+            guard joinStage == .waiting, seated else {
+                returnToBrowsing(error: "The table started without you.")
+                return
+            }
             started = true
             transport.stopDiscovery()
             onStartGame?(config, transport, false)
 
         case (.join, .gameEnded(let reason)):
-            errorMessage = reason
-            joinStage = .browsing
+            // Leave the session, not just the UI — staying connected would
+            // keep every future broadcast (including `start`) flowing here.
+            returnToBrowsing(error: reason)
 
         default:
             break
@@ -173,15 +204,14 @@ final class LobbyViewModel {
             }
         case .join:
             if connected {
-                // Connected to the host: introduce ourselves.
+                // Connected to the host: introduce ourselves. (Fellow joiners
+                // also surface here in a mesh session; their lobby ignores a
+                // joiner's hello, so the extra sends are harmless.)
                 transport.send(.hello(displayName: localPlayerName, protocolVersion: MessageCodec.protocolVersion), to: peerID)
-            } else if case .connecting = joinStage {
-                errorMessage = "Couldn't connect. Try again."
-                joinStage = .browsing
-            } else if joinStage == .waiting {
-                errorMessage = "The host left."
-                roster = []
-                joinStage = .browsing
+            } else if peerID == invitedHostID, case .connecting = joinStage {
+                returnToBrowsing(error: "Couldn't connect. Try again.")
+            } else if peerID == invitedHostID, joinStage == .waiting {
+                returnToBrowsing(error: "The host left.")
             }
         }
     }

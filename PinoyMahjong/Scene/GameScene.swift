@@ -9,26 +9,49 @@ import MahjongCore
 final class GameScene: SKScene {
 
     /// Human tile taps route back to the view model; the scene decides nothing.
-    var onTileTapped: ((Tile) -> Void)?
+    var onTileTapped: ((HandTileSlot) -> Void)?
 
     /// Global corner-index switch — the future "purist mode" hook. Default on;
     /// no UI for it this round.
     @MainActor static var showsTileIndices = true
 
     private var lastRendered: GameState?
-    private var selectedTile: Tile?
+    private var selectedHandTile: HandTileSlot?
 
     // View-only display concerns pushed by the view model (never authoritative
     // game state): hand ordering, the newest settled discard's marker, and the
     // human's just-drawn tile (rendered apart from the sorted hand).
     private var sortMode: HandSortMode = .suit
     private var lastSettledDiscard: DiscardRef?
-    private var drawnTile: Tile?
+    private var drawnTileIndex: Int?
     private var coachTile: Tile?
     /// Animation pace multiplier (1 = hand-tuned normal). Transient animations
     /// scale via `effectsLayer.speed`, so a mid-game change even retimes
     /// in-flight effects; awaited durations scale in `animate`/`presentDeal`.
     private var speedMultiplier: Double = 1
+    /// Physical screen cutouts and home-indicator margins. SpriteView draws
+    /// edge-to-edge, so the scene must explicitly keep interactive/readable
+    /// content inside these insets.
+    private var viewportInsets = UIEdgeInsets.zero
+    /// Setting `SKScene.size` invokes `didChangeSize` immediately. A viewport
+    /// update also changes safe-area insets, so suppress that intermediate
+    /// render and redraw once after both values are installed.
+    private var isBatchingViewportUpdate = false
+
+    func updateViewport(size newSize: CGSize, top: CGFloat, left: CGFloat, bottom: CGFloat, right: CGFloat) {
+        let updated = UIEdgeInsets(top: top, left: left, bottom: bottom, right: right)
+        let sizeChanged = newSize != size
+        let insetsChanged = !viewportInsets.approximatelyEquals(updated)
+        guard sizeChanged || insetsChanged else { return }
+
+        isBatchingViewportUpdate = true
+        viewportInsets = updated
+        if sizeChanged {
+            size = newSize
+        }
+        isBatchingViewportUpdate = false
+        if let lastRendered { render(lastRendered) }
+    }
 
     /// Extra space between the sorted hand and the separated drawn tile.
     private var drawnTileGap: CGFloat { 14 * bs }
@@ -175,7 +198,7 @@ final class GameScene: SKScene {
         boardCamera.setScale(1)
         boardCamera.position = CGPoint(x: size.width / 2, y: size.height / 2)
         drawFelt()
-        if let lastRendered {
+        if !isBatchingViewportUpdate, let lastRendered {
             render(lastRendered)
         }
     }
@@ -222,12 +245,21 @@ final class GameScene: SKScene {
         let h = size.height
         let c = CGPoint(x: w / 2, y: h / 2)
         let s = bs // every offset is edge- or center-relative, scaled uniformly
+        let safeLeft = viewportInsets.left + 12 * s
+        let safeRight = w - viewportInsets.right - 12 * s
+        // The SwiftUI toolbar occupies a 52 pt strip BELOW the top safe-area
+        // inset — they stack (Stage Manager / Split View reintroduce a real
+        // top inset in landscape); `max` would slide the top seat under the
+        // chrome there. On bezel-less phones the inset is 0, so this is
+        // identical to the old layout.
+        let safeTop = h - (viewportInsets.top + 52) - 14 * s
+        let safeBottom = viewportInsets.bottom + 12 * s
         let offset = seat.distance(after: localSeat) // 0 bottom, 1 right, 2 top, 3 left
         switch offset {
         case 0:
             return SeatFrame(
-                handCenter: CGPoint(x: c.x, y: 46 * s),
-                meldCenter: CGPoint(x: w - 150 * s, y: 112 * s),
+                handCenter: CGPoint(x: c.x, y: max(46 * s, safeBottom + humanTileSize.height / 2)),
+                meldCenter: CGPoint(x: safeRight - 126 * s, y: max(112 * s, safeBottom + 70 * s)),
                 riverOrigin: CGPoint(x: c.x - 90 * s, y: c.y - 64 * s),
                 rotation: 0,
                 badgePosition: CGPoint(x: 44 * s, y: 124 * s),
@@ -240,38 +272,42 @@ final class GameScene: SKScene {
             // (393 pt) landscape screens anything below that collides with the
             // human's 58 pt-tall hand row. Verified: col 0 must clear y ≈ 75.
             return SeatFrame(
-                handCenter: CGPoint(x: w - 26 * s, y: c.y),
-                // Meld column grows upward from here; starting below c.y - 95
-                // would clip the right end of a full 17-tile human hand.
-                meldCenter: CGPoint(x: w - 66 * s, y: c.y - 95 * s),
+                handCenter: CGPoint(x: safeRight - 12 * s, y: c.y),
+                // Lift the full vertical set above the human hand. Four-tile
+                // kangs need more clearance than a three-tile meld.
+                meldCenter: CGPoint(x: safeRight - 52 * s, y: c.y - 62 * s),
                 riverOrigin: CGPoint(x: c.x + 108 * s, y: c.y - 20 * s),
                 rotation: .pi / 2,
-                badgePosition: CGPoint(x: w - 60 * s, y: 158 * s),
-                flowerOffset: CGVector(dx: 0, dy: -20 * s),
-                // Below the badge — the flower badge sits above it (dy -20).
-                namePosition: CGPoint(x: w - 60 * s, y: 180 * s)
+                // Keep identity above the side meld lane. A fixed low badge
+                // intersects the first exposed set on short landscape boards.
+                badgePosition: CGPoint(x: safeRight - 46 * s, y: c.y + 20 * s),
+                flowerOffset: CGVector(dx: -42 * s, dy: 0),
+                namePosition: CGPoint(x: safeRight - 46 * s, y: c.y + 42 * s)
             )
         case 2:
             // Nudged away from center so the right seat's raised river keeps
             // clearance from this seat's row 0 late in a hand.
             return SeatFrame(
-                handCenter: CGPoint(x: c.x, y: h - 26 * s),
-                meldCenter: CGPoint(x: 150 * s, y: h - 70 * s),
+                handCenter: CGPoint(x: c.x, y: safeTop),
+                meldCenter: CGPoint(x: safeLeft + 126 * s, y: safeTop - 38 * s),
                 riverOrigin: CGPoint(x: c.x + 90 * s, y: c.y + 72 * s),
                 rotation: .pi,
-                badgePosition: CGPoint(x: c.x + 210 * s, y: h - 44 * s),
+                badgePosition: CGPoint(x: c.x + 210 * s, y: safeTop - 16 * s),
                 flowerOffset: CGVector(dx: 46 * s, dy: 0),
-                namePosition: CGPoint(x: c.x + 210 * s, y: h - 64 * s)
+                namePosition: CGPoint(x: c.x + 210 * s, y: safeTop - 36 * s)
             )
         default:
             return SeatFrame(
-                handCenter: CGPoint(x: 26 * s, y: c.y),
-                meldCenter: CGPoint(x: 66 * s, y: c.y + 130 * s),
+                handCenter: CGPoint(x: safeLeft + 12 * s, y: c.y),
+                meldCenter: CGPoint(x: safeLeft + 52 * s, y: c.y + 88 * s),
                 riverOrigin: CGPoint(x: c.x - 108 * s, y: c.y + 56 * s),
                 rotation: -.pi / 2,
-                badgePosition: CGPoint(x: 116 * s, y: h - 44 * s),
-                flowerOffset: CGVector(dx: 46 * s, dy: 0),
-                namePosition: CGPoint(x: 116 * s, y: h - 64 * s)
+                // The exposed-set lane grows rightward from meldCenter near
+                // the top edge. Put this identity block below that lane and
+                // inboard of the concealed backs instead of in its path.
+                badgePosition: CGPoint(x: safeLeft + 46 * s, y: c.y - 54 * s),
+                flowerOffset: CGVector(dx: 42 * s, dy: 0),
+                namePosition: CGPoint(x: safeLeft + 46 * s, y: c.y - 32 * s)
             )
         }
     }
@@ -311,17 +347,29 @@ final class GameScene: SKScene {
 
     // MARK: - BoardRenderer
 
-    func sync(_ state: GameState, selected: Tile?) {
-        selectedTile = selected
+    func sync(_ state: GameState, selected: HandTileSlot?) {
+        let previousSelection = selectedHandTile
+        selectedHandTile = selected
+        if lastRendered == state {
+            guard previousSelection != selected else { return }
+            // Selection changes only alter the human row. Rebuilding all four
+            // hands, melds, rivers, and center labels made a simple tap do a
+            // full-table render.
+            PerformanceTrace.measure("Human Hand Render") {
+                renderHand(state, seat: localSeat)
+            }
+            return
+        }
         render(state)
+        PerformanceTrace.firstBoardRendered()
     }
 
     func updateDisplay(_ display: BoardDisplay) {
         let changed = display.sortMode != sortMode || display.lastDiscard != lastSettledDiscard
-            || display.drawnTile != drawnTile || display.coachTile != coachTile
+            || display.drawnTileIndex != drawnTileIndex || display.coachTile != coachTile
         sortMode = display.sortMode
         lastSettledDiscard = display.lastDiscard
-        drawnTile = display.drawnTile
+        drawnTileIndex = display.drawnTileIndex
         coachTile = display.coachTile
         speedMultiplier = display.speed.multiplier
         // SKNode.speed is a playback-rate multiplier: slow (1.6×) plays at
@@ -336,7 +384,10 @@ final class GameScene: SKScene {
 
     func presentDeal(_ state: GameState) async {
         render(state)
-        let total = staggerDealAnimation(from: state.dealer)
+        PerformanceTrace.firstBoardRendered()
+        let total = PerformanceTrace.measure("Deal Scheduling") {
+            staggerDealAnimation(from: state.dealer)
+        }
         try? await Task.sleep(for: .seconds((total + 0.4) * speedMultiplier))
     }
 
@@ -383,10 +434,11 @@ final class GameScene: SKScene {
     func animate(from old: GameState, to new: GameState, events: [GameEvent]) async {
         // A committed transition invalidates any tap selection; without this
         // the next render lifts a stale tile the view model no longer tracks.
-        selectedTile = nil
+        let discardedSlot = selectedHandTile
+        selectedHandTile = nil
         var duration = 0.0
         for event in events {
-            duration = max(duration, runAnimation(for: event, old: old, new: new))
+            duration = max(duration, runAnimation(for: event, old: old, new: new, discardedSlot: discardedSlot))
         }
         if duration > 0 {
             try? await Task.sleep(for: .seconds(min(duration, 2.0) * speedMultiplier))
@@ -395,7 +447,12 @@ final class GameScene: SKScene {
     }
 
     /// Kicks off the transient animation for one event; returns its duration.
-    private func runAnimation(for event: GameEvent, old: GameState, new: GameState) -> Double {
+    private func runAnimation(
+        for event: GameEvent,
+        old: GameState,
+        new: GameState,
+        discardedSlot: HandTileSlot?
+    ) -> Double {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         switch event {
         case .drew(let seat, let tile):
@@ -456,7 +513,16 @@ final class GameScene: SKScene {
             )
             let stageSize = CGSize(width: 40 * bs, height: 53 * bs)
             let sprite = tileSprite(tile, size: stageSize)
-            sprite.position = f.handCenter
+            if seat == localSeat, let discardedSlot,
+               let source = handLayers[seat.rawValue].childNode(withName: "human_\(discardedSlot.concealedIndex)") {
+                sprite.position = effectsLayer.convert(source.position, from: handLayers[seat.rawValue])
+                source.removeFromParent()
+            } else {
+                sprite.position = f.handCenter
+                // Hide one opponent back while its face-up copy travels to the
+                // river, avoiding a transient extra tile in the old hand.
+                handLayers[seat.rawValue].children.last?.removeFromParent()
+            }
             sprite.zRotation = 0 // upright while staged, whatever the seat
             sprite.zPosition = 30
             effectsLayer.addChild(sprite)
@@ -526,6 +592,30 @@ final class GameScene: SKScene {
             label.run(.sequence([.fadeIn(withDuration: 0.3), .wait(forDuration: 1.0)]))
             return 1.0
 
+        case .kangRobWindowOpened(let tile, let by):
+            // The rob window's board presence: name the declarer (the pung
+            // itself also pulses via renderMelds while the phase is open).
+            showActionLabel(ActionPhrases.upgradesKang(seat: by, tile: tile), near: by, tile: tile)
+            return 0.6
+
+        case .kangRobbed(let tile, let by, let winner):
+            // The stolen fourth tile travels declarer → winner ahead of the
+            // win celebration, so the theft reads as motion, not a vanish.
+            showActionLabel(ActionPhrases.robbedKang(winner: winner, from: by), near: winner, tile: tile)
+            let from = frame(for: by)
+            let to = frame(for: winner)
+            let sprite = tileSprite(tile, size: CGSize(width: 40 * bs, height: 53 * bs))
+            sprite.position = from.meldCenter
+            sprite.zPosition = 30
+            effectsLayer.addChild(sprite)
+            sprite.run(.sequence([
+                .wait(forDuration: 0.15),
+                moveEased(to: to.handCenter, duration: 0.45),
+                .fadeOut(withDuration: 0.15),
+                .removeFromParent(),
+            ]))
+            return 0.8
+
         case .claimWindowOpened, .responded, .discardSettled, .turnAdvanced:
             return 0
         }
@@ -542,15 +632,15 @@ final class GameScene: SKScene {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let label = SKLabelNode(text: text)
         label.fontName = "AvenirNext-DemiBold"
-        label.fontSize = 13 * bs
+        label.fontSize = 10 * bs
         label.fontColor = .white
         label.verticalAlignmentMode = .center
 
-        let miniSize = CGSize(width: 19 * bs, height: 25 * bs)
-        let miniSpacing: CGFloat = tile != nil ? miniSize.width + 6 : 0
-        let padding = CGSize(width: 20 * bs, height: 12 * bs)
+        let miniSize = CGSize(width: 12 * bs, height: 16 * bs)
+        let miniSpacing: CGFloat = tile != nil ? miniSize.width + 5 : 0
+        let padding = CGSize(width: 16 * bs, height: 4 * bs)
         let contentWidth = label.frame.width + miniSpacing + padding.width
-        let contentHeight = max(label.frame.height + padding.height, tile != nil ? miniSize.height + 8 : 0)
+        let contentHeight = max(label.frame.height + padding.height, tile != nil ? miniSize.height + 4 : 0)
         let background = SKShapeNode(
             rect: CGRect(x: -contentWidth / 2, y: -contentHeight / 2,
                          width: contentWidth, height: contentHeight),
@@ -567,12 +657,15 @@ final class GameScene: SKScene {
             label.position.x = miniSpacing / 2
         }
         background.addChild(label)
-        // Pull inward from the seat badge so the label stays on the felt and
-        // upright regardless of the seat's tile rotation.
-        background.position = CGPoint(
-            x: f.badgePosition.x + (center.x - f.badgePosition.x) * 0.3,
-            y: f.badgePosition.y + (center.y - f.badgePosition.y) * 0.3
-        )
+        // Use one compact toast rail between the toolbar and top hand.
+        // Seat-relative labels
+        // eventually collide with exposed sets and identity blocks as hands
+        // grow; a stable location is easier to find and read.
+        // The safe-area inset and the 52 pt toolbar strip STACK (SwiftUI lays
+        // the chrome out below the inset), and the rail hangs just below the
+        // chrome so it never slides under the toolbar chips at any scale.
+        let chromeBottom = size.height - (viewportInsets.top + 52)
+        background.position = CGPoint(x: center.x, y: chromeBottom - contentHeight / 2 - 4 * bs)
         background.zPosition = 40
         background.alpha = 0
         effectsLayer.addChild(background)
@@ -614,14 +707,16 @@ final class GameScene: SKScene {
     // MARK: - Static rendering
 
     private func render(_ state: GameState) {
-        lastRendered = state
-        guard scene?.view != nil else { return }
-        for seat in Seat.allCases {
-            renderHand(state, seat: seat)
-            renderMelds(state, seat: seat)
-            renderRiver(state, seat: seat)
+        PerformanceTrace.measure("Board Render") {
+            lastRendered = state
+            guard scene?.view != nil else { return }
+            for seat in Seat.allCases {
+                renderHand(state, seat: seat)
+                renderMelds(state, seat: seat)
+                renderRiver(state, seat: seat)
+            }
+            renderCenter(state)
         }
-        renderCenter(state)
     }
 
     private func renderHand(_ state: GameState, seat: Seat) {
@@ -636,14 +731,13 @@ final class GameScene: SKScene {
             // order. The just-drawn tile sits apart after a gap on the right
             // (mahjong-client convention) until the turn ends. Selection lifts
             // the tile.
-            var liftedOne = false
             var coachMarkedOne = false
-            for (index, slot) in humanHandLayout(player).enumerated() {
+            for positioned in humanHandLayout(player) {
+                let slot = positioned.slot
                 let sprite = tileSprite(slot.tile, size: humanTileSize)
-                sprite.position = CGPoint(x: slot.x, y: f.handCenter.y)
-                sprite.name = "human_\(slot.tile.notation)_\(index)"
-                if slot.tile == selectedTile, !liftedOne {
-                    liftedOne = true
+                sprite.position = CGPoint(x: positioned.x, y: f.handCenter.y)
+                sprite.name = "human_\(slot.concealedIndex)"
+                if slot == selectedHandTile {
                     // Lift-and-snap: eased pop instead of teleporting up.
                     let lift = SKAction.moveBy(x: 0, y: 16, duration: 0.09)
                     lift.timingMode = .easeOut
@@ -673,12 +767,38 @@ final class GameScene: SKScene {
                 layer.addChild(sprite)
             }
         } else {
-            let step = backTileSize.width + 2
             let count = player.concealed.count
+            let isSideHand = abs(sin(f.rotation)) > 0.9
+            let center: CGPoint
+            let step: CGFloat
+            if isSideHand, count > 1 {
+                // A fixed 19pt pitch makes 16–17 backs taller than the usable
+                // landscape board, so the lowest side tile lands on top of the
+                // human hand. Bound the side row between the human hand and
+                // the top opponent, compressing its pitch only as much as the
+                // current screen requires.
+                let humanFrame = frame(for: localSeat)
+                let topSeat = localSeat.next.next
+                let topFrame = frame(for: topSeat)
+                let lowerCenter = humanFrame.handCenter.y
+                    + humanTileSize.height / 2
+                    + 8 * bs
+                    + backTileSize.width / 2
+                let upperCenter = topFrame.handCenter.y
+                    - backTileSize.height / 2
+                    - 8 * bs
+                    - backTileSize.width / 2
+                let usableSpan = max(0, upperCenter - lowerCenter)
+                step = min(backTileSize.width + 2, usableSpan / CGFloat(count - 1))
+                center = CGPoint(x: f.handCenter.x, y: (lowerCenter + upperCenter) / 2)
+            } else {
+                step = backTileSize.width + 2
+                center = f.handCenter
+            }
             for index in 0..<count {
                 let sprite = tileSprite(.bonus(0), size: backTileSize, faceUp: false)
                 let along = CGFloat(index) - CGFloat(count - 1) / 2
-                sprite.position = position(from: f.handCenter, rotation: f.rotation, offset: along * step)
+                sprite.position = position(from: center, rotation: f.rotation, offset: along * step)
                 sprite.zRotation = f.rotation
                 layer.addChild(sprite)
             }
@@ -692,24 +812,23 @@ final class GameScene: SKScene {
     /// 18+ tiles), the step shrinks so tiles overlap like a fanned hand — the
     /// top-left corner indices stay readable — instead of clipping at the
     /// bezels.
-    private func humanHandLayout(_ player: Player) -> [(tile: Tile, x: CGFloat)] {
-        var concealed = player.concealed
-        var separated: Tile?
-        if let drawn = drawnTile, let index = concealed.firstIndex(of: drawn) {
-            concealed.remove(at: index)
-            separated = drawn
-        }
-        let tiles = HandSort.order(concealed, mode: sortMode) + (separated.map { [$0] } ?? [])
-        let gap: CGFloat = separated != nil ? drawnTileGap : 0
+    private func humanHandLayout(_ player: Player) -> [(slot: HandTileSlot, x: CGFloat)] {
+        let slots = HandPresentation.slots(
+            concealed: player.concealed,
+            drawnIndex: drawnTileIndex,
+            sortMode: sortMode
+        )
+        let hasSeparatedDraw = slots.last?.isDrawn == true
+        let gap: CGFloat = hasSeparatedDraw ? drawnTileGap : 0
         let available = size.width - 32 * bs - gap - humanTileSize.width
         let step = min(
             humanTileSize.width + 3,
-            tiles.count > 1 ? available / CGFloat(tiles.count - 1) : humanTileSize.width + 3
+            slots.count > 1 ? available / CGFloat(slots.count - 1) : humanTileSize.width + 3
         )
-        let start = frame(for: localSeat).handCenter.x - (step * CGFloat(tiles.count - 1) + gap) / 2
-        return tiles.enumerated().map { index, tile in
-            let extra = (separated != nil && index == tiles.count - 1) ? gap : 0
-            return (tile, start + step * CGFloat(index) + extra)
+        let start = frame(for: localSeat).handCenter.x - (step * CGFloat(slots.count - 1) + gap) / 2
+        return slots.enumerated().map { index, slot in
+            let extra = (hasSeparatedDraw && index == slots.count - 1) ? gap : 0
+            return (slot, start + step * CGFloat(index) + extra)
         }
     }
 
@@ -722,21 +841,80 @@ final class GameScene: SKScene {
         let layer = meldLayers[seat.rawValue]
         layer.removeAllChildren()
         let f = frame(for: seat)
-        let step = meldTileSize.width + 2
+        let tileStep = meldTileSize.width + 2
+        var placements: [(tile: Tile, exposed: Bool, offset: CGFloat)] = []
         var cursor: CGFloat = 0
-        for meld in state[seat].melds {
+        for (meldIndex, meld) in state[seat].melds.enumerated() {
             for tile in meld.tiles {
-                let sprite = tileSprite(tile, size: meldTileSize)
-                sprite.position = position(from: f.meldCenter, rotation: f.rotation, offset: cursor)
-                sprite.zRotation = f.rotation
-                if !meld.isExposed {
-                    sprite.color = .black
-                    sprite.colorBlendFactor = 0.18 // concealed kang reads darker
-                }
-                layer.addChild(sprite)
-                cursor += step
+                placements.append((tile, meld.isExposed, cursor))
+                cursor += tileStep
             }
-            cursor += 8
+            if meldIndex < state[seat].melds.count - 1 {
+                cursor += 8
+            }
+        }
+        guard let finalOffset = placements.last?.offset else { return }
+
+        // Preserve the original presentation: all exposed sets form one
+        // continuous edge-aligned strip, with a small gap between sets. Long
+        // strips compress their pitch just enough to stay inside the space
+        // between adjacent players instead of wrapping into a crosshatched
+        // grid at the bottom-right corner.
+        var origin = f.meldCenter
+        let scale: CGFloat
+        let isSideSeat = abs(sin(f.rotation)) > 0.9
+        if isSideSeat {
+            let bottomFrame = frame(for: localSeat)
+            let topFrame = frame(for: localSeat.next.next)
+            let sideTileHalfHeight = meldTileSize.width / 2
+            let lowerCenter = bottomFrame.meldCenter.y
+                + meldTileSize.height / 2
+                + 8 * bs
+                + sideTileHalfHeight
+            let upperCenter = topFrame.handCenter.y
+                - backTileSize.height / 2
+                - 8 * bs
+                - sideTileHalfHeight
+            let available = max(0, upperCenter - lowerCenter)
+            scale = finalOffset > 0 ? min(1, available / finalOffset) : 1
+            origin.y = sin(f.rotation) > 0 ? lowerCenter : upperCenter
+        } else {
+            let safeLeft = viewportInsets.left + 12 * bs + meldTileSize.width / 2
+            let safeRight = size.width - viewportInsets.right - 12 * bs - meldTileSize.width / 2
+            let available = cos(f.rotation) > 0
+                ? max(0, safeRight - origin.x)
+                : max(0, origin.x - safeLeft)
+            scale = finalOffset > 0 ? min(1, available / finalOffset) : 1
+        }
+
+        // While a rob window is open, the pung being upgraded pulses — the
+        // fourth tile is still in the declarer's hand, so this is the only
+        // board object the prompt can point at.
+        var robTile: Tile?
+        if case .awaitingKangRob(let tile, let by, _) = state.phase, by == seat {
+            robTile = tile
+        }
+
+        for placement in placements {
+            let sprite = tileSprite(placement.tile, size: meldTileSize)
+            sprite.position = position(
+                from: origin,
+                rotation: f.rotation,
+                offset: placement.offset * scale
+            )
+            sprite.zRotation = f.rotation
+            if !placement.exposed {
+                sprite.color = .black
+                sprite.colorBlendFactor = 0.18 // concealed kang reads darker
+            }
+            if placement.tile == robTile {
+                sprite.zPosition = 2
+                sprite.run(.repeatForever(.sequence([
+                    .colorize(with: SKColor(red: 1, green: 0.85, blue: 0.3, alpha: 1), colorBlendFactor: 0.55, duration: 0.4),
+                    .colorize(withColorBlendFactor: 0, duration: 0.4),
+                ])))
+            }
+            layer.addChild(sprite)
         }
     }
 
@@ -885,12 +1063,14 @@ final class GameScene: SKScene {
         let tapped = nodes(at: location)
         for node in tapped {
             guard let name = node.name, name.hasPrefix("human_") else { continue }
-            let parts = name.split(separator: "_")
-            guard parts.count >= 2 else { continue }
-            let notation = String(parts[1])
-            guard notation.count == 2, notation.first?.isNumber == true else { continue }
-            let tile = Tile.tiles(notation)[0]
-            onTileTapped?(tile)
+            guard let index = Int(name.dropFirst("human_".count)),
+                  let state = lastRendered,
+                  state[localSeat].concealed.indices.contains(index) else { continue }
+            onTileTapped?(HandTileSlot(
+                concealedIndex: index,
+                tile: state[localSeat].concealed[index],
+                isDrawn: index == drawnTileIndex
+            ))
             return
         }
     }
@@ -918,6 +1098,15 @@ final class GameScene: SKScene {
             if measure.frame.width <= maxWidth { return trimmed + "…" }
         }
         return "…"
+    }
+}
+
+private extension UIEdgeInsets {
+    func approximatelyEquals(_ other: UIEdgeInsets, tolerance: CGFloat = 0.5) -> Bool {
+        abs(top - other.top) <= tolerance
+            && abs(left - other.left) <= tolerance
+            && abs(bottom - other.bottom) <= tolerance
+            && abs(right - other.right) <= tolerance
     }
 }
 

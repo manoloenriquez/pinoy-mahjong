@@ -49,7 +49,7 @@ public struct BotPlayer: PlayerController, Sendable {
             return .draw
         case .readyToDiscard:
             return turnAction(from: actions, state: state, seat: seat, rules: rules)
-        case .awaitingClaims:
+        case .awaitingClaims, .awaitingKangRob:
             return claimAction(from: actions, state: state, seat: seat, rules: rules)
         case .finished:
             return nil
@@ -75,7 +75,20 @@ public struct BotPlayer: PlayerController, Sendable {
             if case .declareKang(let tile) = action {
                 var withoutKang = player.concealed
                 withoutKang.removeAll { $0 == tile }
-                let kangMelds = player.melds + [Meld(kind: .kang, tiles: Array(repeating: tile, count: 4), isExposed: false)]
+                var kangMelds = player.melds
+                if let pungIndex = kangMelds.firstIndex(where: { $0.kind == .pung && $0.tiles.first == tile }) {
+                    kangMelds[pungIndex] = Meld(
+                        kind: .kang,
+                        tiles: Array(repeating: tile, count: 4),
+                        isExposed: kangMelds[pungIndex].isExposed
+                    )
+                } else {
+                    kangMelds.append(Meld(
+                        kind: .kang,
+                        tiles: Array(repeating: tile, count: 4),
+                        isExposed: false
+                    ))
+                }
                 if ShantenEstimator.distanceToWin(concealed: withoutKang, melds: kangMelds) <= bestNow {
                     return action
                 }
@@ -133,14 +146,19 @@ public struct BotPlayer: PlayerController, Sendable {
     // MARK: - Claim window
 
     private func claimAction(from actions: [Action], state: GameState, seat: Seat, rules: RuleSet) -> Action {
-        guard case .awaitingClaims(let discard, _, _) = state.phase else {
-            return actions.first!
+        let discard: Tile
+        switch state.phase {
+        case .awaitingClaims(let tile, _, _), .awaitingKangRob(let tile, _, _): discard = tile
+        default: return actions.first!
         }
         let claims = actions.compactMap { action -> Claim? in
             if case .respond(_, .claim(let claim)) = action { claim } else { nil }
         }
         if claims.contains(.win) {
             return .respond(seat: seat, .claim(.win))
+        }
+        if case .awaitingKangRob = state.phase {
+            return .respond(seat: seat, .pass)
         }
 
         let player = state[seat]

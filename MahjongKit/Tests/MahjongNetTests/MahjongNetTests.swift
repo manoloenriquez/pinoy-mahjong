@@ -63,6 +63,41 @@ struct CodecTests {
         #expect(MessageCodec.checksum(of: a) == MessageCodec.checksum(of: b))
         #expect(MessageCodec.checksum(of: a) != MessageCodec.checksum(of: c))
     }
+
+    @Test("Checksum ignores response-map storage order but not content")
+    func checksumCanonicalResponses() throws {
+        let base = GameState.newGame(seed: 42, rules: .standard)
+        let discard = Tile.suited(.dots, 5)
+        let by = base.dealer
+        let responders = Seat.allCases.filter { $0 != by }
+
+        func withResponses(_ pairs: [(Seat, ClaimResponse)]) -> GameState {
+            var state = base
+            var responses: [Seat: ClaimResponse] = [:]
+            for (seat, response) in pairs {
+                responses[seat] = response
+            }
+            state.phase = .awaitingClaims(discard: discard, by: by, responses: responses)
+            return state
+        }
+
+        // Same logical responses, different dictionary insertion history.
+        let forward = withResponses([(responders[0], .pass), (responders[1], .pass)])
+        let backward = withResponses([(responders[1], .pass), (responders[0], .pass)])
+        #expect(MessageCodec.checksum(of: forward) == MessageCodec.checksum(of: backward))
+
+        // A decode rebuilds the dictionary with fresh hash storage — this is
+        // exactly what happens on the other device. The fingerprint must
+        // survive the round trip (raw sorted-keys JSON of the state does not:
+        // the Int-keyed map encodes as an array in iteration order).
+        let data = try JSONEncoder().encode(forward)
+        let decoded = try JSONDecoder().decode(GameState.self, from: data)
+        #expect(MessageCodec.checksum(of: decoded) == MessageCodec.checksum(of: forward))
+
+        // Content differences must still change the fingerprint.
+        let fewer = withResponses([(responders[0], .pass)])
+        #expect(MessageCodec.checksum(of: fewer) != MessageCodec.checksum(of: forward))
+    }
 }
 
 @Suite("CommitLog — strict ordering and gap detection")

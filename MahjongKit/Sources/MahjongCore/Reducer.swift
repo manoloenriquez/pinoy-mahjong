@@ -5,9 +5,11 @@ public enum GameEvent: Codable, Sendable, Equatable {
     case flowerRevealed(seat: Seat)
     case discarded(seat: Seat, tile: Tile)
     case claimWindowOpened(discard: Tile, by: Seat)
+    case kangRobWindowOpened(tile: Tile, by: Seat)
     case responded(seat: Seat)
     case meldExposed(seat: Seat, meld: Meld)
     case kangDeclared(seat: Seat, meld: Meld)
+    case kangRobbed(tile: Tile, by: Seat, winner: Seat)
     case discardSettled(tile: Tile, by: Seat)
     case turnAdvanced(to: Seat)
     case won(by: Seat, score: Score)
@@ -33,6 +35,8 @@ public enum Reducer {
             return applyInDiscardPhase(action, seat: seat, state: state, rules: rules)
         case .awaitingClaims(let discard, let by, let responses):
             return applyInClaimPhase(action, discard: discard, by: by, responses: responses, state: state, rules: rules)
+        case .awaitingKangRob(let tile, let by, let responses):
+            return applyInKangRobPhase(action, tile: tile, by: by, responses: responses, state: state, rules: rules)
         case .finished:
             return .rejected(reason: "Game is finished")
         }
@@ -65,6 +69,20 @@ public enum Reducer {
             guard seat != by, responses[seat] == nil else { return [] }
             var actions: [Action] = legalClaims(for: seat, discard: discard, by: by, state: state, rules: rules)
                 .map { .respond(seat: seat, .claim($0)) }
+            actions.append(.respond(seat: seat, .pass))
+            return actions
+
+        case .awaitingKangRob(let tile, let by, let responses):
+            guard seat != by, responses[seat] == nil else { return [] }
+            var actions: [Action] = []
+            let player = state[seat]
+            if WinDetector.decompose(
+                concealed: player.concealed + [tile],
+                melds: player.melds,
+                rules: rules
+            ) != nil {
+                actions.append(.respond(seat: seat, .claim(.win)))
+            }
             actions.append(.respond(seat: seat, .pass))
             return actions
 
@@ -214,14 +232,14 @@ public enum Reducer {
             state[seat].concealed.removeAll { $0 == tile }
             meld = Meld(kind: .kang, tiles: Array(repeating: tile, count: 4), isExposed: false)
             state[seat].melds.append(meld)
-        } else if let pungIndex, concealedCopies >= 1 {
-            // Promote this player's own exposed pung with the fourth tile.
-            // Robbing-the-kang is not implemented (out of scope for v1).
-            let wasExposed = state[seat].melds[pungIndex].isExposed
-            state[seat].melds.remove(at: pungIndex)
-            state[seat].concealed.remove(at: state[seat].concealed.firstIndex(of: tile)!)
-            meld = Meld(kind: .kang, tiles: Array(repeating: tile, count: 4), isExposed: wasExposed)
-            state[seat].melds.append(meld)
+        } else if pungIndex != nil, concealedCopies >= 1 {
+            if rules.robAddedKangEnabled {
+                state.turn = seat
+                state.phase = .awaitingKangRob(tile: tile, by: seat, responses: [:])
+                events.append(.kangRobWindowOpened(tile: tile, by: seat))
+                return .applied(state, events: events)
+            }
+            return finishPromotedKang(tile, seat: seat, state: state, events: events)
         } else {
             return .rejected(reason: "No kang available for \(tile.notation)")
         }
@@ -239,6 +257,102 @@ public enum Reducer {
         state.lastTileFromWall = true
         state.phase = .readyToDiscard(seat: seat)
         events.append(.drew(seat: seat, tile: replacement))
+        return .applied(state, events: events)
+    }
+
+    private static func finishPromotedKang(
+        _ tile: Tile,
+        seat: Seat,
+        state initialState: GameState,
+        events initialEvents: [GameEvent]
+    ) -> StepResult {
+        var state = initialState
+        var events = initialEvents
+        guard let pungIndex = state[seat].melds.firstIndex(where: {
+            $0.kind == .pung && $0.tiles.first == tile
+        }), let tileIndex = state[seat].concealed.firstIndex(of: tile) else {
+            return .rejected(reason: "No exposed pung to promote for \(tile.notation)")
+        }
+        let wasExposed = state[seat].melds[pungIndex].isExposed
+        state[seat].melds.remove(at: pungIndex)
+        state[seat].concealed.remove(at: tileIndex)
+        let meld = Meld(kind: .kang, tiles: Array(repeating: tile, count: 4), isExposed: wasExposed)
+        state[seat].melds.append(meld)
+        events.append(.kangDeclared(seat: seat, meld: meld))
+
+        guard let replacementRaw = state.wall.drawFromTail(),
+              let replacement = settleFlowers(replacementRaw, seat: seat, state: &state, events: &events) else {
+            state.phase = .finished(.drawn)
+            events.append(.wallExhausted)
+            return .applied(state, events: events)
+        }
+        state[seat].concealed.append(replacement)
+        state.turn = seat
+        state.lastTileFromWall = true
+        state.phase = .readyToDiscard(seat: seat)
+        events.append(.drew(seat: seat, tile: replacement))
+        return .applied(state, events: events)
+    }
+
+    // MARK: - Rob added kang phase
+
+    private static func applyInKangRobPhase(
+        _ action: Action,
+        tile: Tile,
+        by: Seat,
+        responses: [Seat: ClaimResponse],
+        state initialState: GameState,
+        rules: RuleSet
+    ) -> StepResult {
+        guard case .respond(let seat, let response) = action else {
+            return .rejected(reason: "Only .respond is legal in .awaitingKangRob")
+        }
+        guard seat != by, responses[seat] == nil else {
+            return .rejected(reason: "Seat cannot respond to this kang window")
+        }
+        if case .claim(let claim) = response {
+            guard claim == .win,
+                  legalActions(in: initialState, for: seat, rules: rules).contains(action) else {
+                return .rejected(reason: "Only a legal win may rob an added kang")
+            }
+        }
+
+        var state = initialState
+        var responses = responses
+        responses[seat] = response
+        var events: [GameEvent] = [.responded(seat: seat)]
+        guard responses.count == 3 else {
+            state.phase = .awaitingKangRob(tile: tile, by: by, responses: responses)
+            return .applied(state, events: events)
+        }
+
+        var winners = responses.compactMap { seat, response -> Seat? in
+            response == .claim(.win) ? seat : nil
+        }
+        winners.sort { $0.distance(after: by) < $1.distance(after: by) }
+        guard let winner = winners.first else {
+            return finishPromotedKang(tile, seat: by, state: state, events: events)
+        }
+        guard let proposedIndex = state[by].concealed.firstIndex(of: tile) else {
+            return .rejected(reason: "Added kang tile disappeared before resolution")
+        }
+        state[by].concealed.remove(at: proposedIndex)
+        state[winner].concealed.append(tile)
+        let player = state[winner]
+        guard let decomposition = WinDetector.decompose(
+            concealed: player.concealed,
+            melds: player.melds,
+            rules: rules
+        ) else {
+            return .rejected(reason: "Robbed-kang win no longer valid")
+        }
+        let context = AmbitionContext(winType: .robbedKang, flowerCount: player.flowerCount)
+        let score = Scoring.score(decomposition: decomposition, context: context, rules: rules)
+        state.turn = winner
+        state.lastTileFromWall = false
+        state.phase = .finished(.won(by: winner, score: score, decomposition: decomposition))
+        events.append(.kangRobbed(tile: tile, by: by, winner: winner))
+        events.append(.won(by: winner, score: score))
         return .applied(state, events: events)
     }
 

@@ -14,7 +14,7 @@ struct WinSheetView: View {
                     .lineLimit(1)
 
                 VStack(spacing: 8) {
-                    row("Win type", score.winType == .bunot ? "Búnot (self-draw)" : "Tódas (off a discard)")
+                    row("Win type", winTypeLabel(score.winType))
                     ForEach(score.ambitions.filter { $0 != .bunot && $0 != .todas }, id: \.self) { ambition in
                         row("Ambition", ambitionName(ambition))
                     }
@@ -96,10 +96,19 @@ struct WinSheetView: View {
         }
     }
 
+    private func winTypeLabel(_ winType: WinType) -> String {
+        switch winType {
+        case .bunot: "Búnot (self-draw)"
+        case .todas: "Tódas (off a discard)"
+        case .robbedKang: "Robbed Kang (stolen upgrade)"
+        }
+    }
+
     private func ambitionName(_ ambition: Ambition) -> String {
         switch ambition {
         case .bunot: "Búnot"
         case .todas: "Tódas"
+        case .robbedKang: "Robbed Kang"
         case .allChow: "All Chow"
         case .allPung: "All Pung"
         case .allUp: "All Up (concealed)"

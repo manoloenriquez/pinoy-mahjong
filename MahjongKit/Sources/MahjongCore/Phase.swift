@@ -6,6 +6,9 @@ public enum WinType: String, Codable, Sendable, Hashable {
     case bunot
     /// Win off another player's discard.
     case todas
+    /// Win by taking the fourth tile as another player promotes an exposed
+    /// pung to a kang.
+    case robbedKang
 }
 
 public struct Score: Codable, Sendable, Equatable, Hashable {
@@ -47,5 +50,8 @@ public enum GamePhase: Codable, Sendable, Equatable {
     /// resolves by priority (win > pung/kang > chow) and advances. Claim
     /// resolution is deliberately its own phase, never inlined in the turn loop.
     case awaitingClaims(discard: Tile, by: Seat, responses: [Seat: ClaimResponse])
+    /// Interrupt window before an exposed pung is promoted. Only Win and Pass
+    /// are legal; an all-pass result completes the kang and replacement draw.
+    case awaitingKangRob(tile: Tile, by: Seat, responses: [Seat: ClaimResponse])
     case finished(Outcome)
 }

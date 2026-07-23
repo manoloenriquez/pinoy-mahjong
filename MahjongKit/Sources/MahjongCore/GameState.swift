@@ -44,9 +44,15 @@ public struct GameState: Codable, Sendable, Equatable {
         var rng = SeededRNG(seed: seed)
         let d1 = Int.random(in: 1...6, using: &rng)
         let d2 = Int.random(in: 1...6, using: &rng)
-        // Count the dice sum counterclockwise from east to pick the dealer.
-        let dealer = Seat(rawValue: (d1 + d2) % 4)!
+        let dealer = dealer(forDiceTotal: d1 + d2)
         return dealHand(dealer: dealer, roundWind: .east, rng: rng, seed: seed, rules: rules)
+    }
+
+    /// Physical counting starts with East as count 1, so a total of 5 wraps
+    /// back to East (rather than treating East as zero).
+    static func dealer(forDiceTotal total: Int) -> Seat {
+        precondition((2...12).contains(total))
+        return Seat(rawValue: (total - 1) % 4)!
     }
 
     /// Starts a subsequent hand with an explicit dealer and round wind

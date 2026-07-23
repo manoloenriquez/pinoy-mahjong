@@ -126,6 +126,7 @@ enum CoachPhrases {
         "goal": "Goal: build 5 sets (runs or triples) plus a pair — 17 tiles wins.",
         "claims": "You can claim another player's discard to finish a set. Chow works only on the player to your left.",
         "kang": "Four of a kind is a Kang — it banks a set and you draw a replacement tile.",
+        "kangrob": "Someone is upgrading a Pung to a Kang. If that fourth tile completes your hand, you can rob it — and win.",
     ]
 }
 
@@ -153,5 +154,18 @@ enum ActionPhrases {
 
     static func drawsFlower(seat: Seat) -> String {
         "\(SeatNames.name(for: seat)) \(verb("draw", seat: seat)) a flower"
+    }
+
+    static func upgradesKang(seat: Seat, tile: Tile) -> String {
+        "\(SeatNames.name(for: seat)) \(verb("upgrade", seat: seat)) a Pung to Kang — \(tile.displayName)"
+    }
+
+    static func robbedKang(winner: Seat, from declarer: Seat) -> String {
+        "\(SeatNames.name(for: winner)) robbed \(possessive(declarer)) Kang!"
+    }
+
+    private static func possessive(_ seat: Seat) -> String {
+        let name = SeatNames.name(for: seat)
+        return name == "You" ? "your" : "\(name)'s"
     }
 }

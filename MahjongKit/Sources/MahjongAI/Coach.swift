@@ -66,7 +66,7 @@ public enum Coach {
         switch state.phase {
         case .readyToDiscard:
             return turnAdvice(from: actions, state: state, seat: seat)
-        case .awaitingClaims:
+        case .awaitingClaims, .awaitingKangRob:
             return claimAdvice(from: actions, state: state, seat: seat)
         case .readyToDraw, .finished:
             return nil
@@ -94,7 +94,20 @@ public enum Coach {
             if case .declareKang(let tile) = action {
                 var withoutKang = player.concealed
                 withoutKang.removeAll { $0 == tile }
-                let kangMelds = player.melds + [Meld(kind: .kang, tiles: Array(repeating: tile, count: 4), isExposed: false)]
+                var kangMelds = player.melds
+                if let pungIndex = kangMelds.firstIndex(where: { $0.kind == .pung && $0.tiles.first == tile }) {
+                    kangMelds[pungIndex] = Meld(
+                        kind: .kang,
+                        tiles: Array(repeating: tile, count: 4),
+                        isExposed: kangMelds[pungIndex].isExposed
+                    )
+                } else {
+                    kangMelds.append(Meld(
+                        kind: .kang,
+                        tiles: Array(repeating: tile, count: 4),
+                        isExposed: false
+                    ))
+                }
                 let after = ShantenEstimator.distanceToWin(concealed: withoutKang, melds: kangMelds)
                 if after <= bestNow {
                     return CoachAdvice(move: .declareKang(tile), rationale: [.kangBanksSet, .keepsBestDistance(after)])
@@ -163,7 +176,11 @@ public enum Coach {
     // MARK: - Claim window
 
     private static func claimAdvice(from actions: [Action], state: GameState, seat: Seat) -> CoachAdvice? {
-        guard case .awaitingClaims(let discard, _, _) = state.phase else { return nil }
+        let discard: Tile
+        switch state.phase {
+        case .awaitingClaims(let tile, _, _), .awaitingKangRob(let tile, _, _): discard = tile
+        default: return nil
+        }
         let claims = actions.compactMap { action -> Claim? in
             if case .respond(_, .claim(let claim)) = action { claim } else { nil }
         }
@@ -173,6 +190,12 @@ public enum Coach {
 
         let player = state[seat]
         let currentDistance = ShantenEstimator.distanceToWin(concealed: player.concealed, melds: player.melds)
+
+        if case .awaitingKangRob = state.phase {
+            // Win-or-pass window and the win case returned above — pass, with
+            // the real distance so the wording stays honest.
+            return CoachAdvice(move: .pass, rationale: [.claimDoesNotHelp(currentDistance)])
+        }
 
         let ordered = claims.sorted { claimRank($0) < claimRank($1) }
         for claim in ordered {

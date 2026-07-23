@@ -81,17 +81,26 @@ struct MainMenuView: View {
                 // Your display name — what other players see at your seat in
                 // multiplayer (blank falls back to the device name). Bound
                 // straight to the persisted pref.
-                TextField(text: $viewModel.playerName) {
-                    Text("Your name").foregroundStyle(.white.opacity(0.4))
+                HStack(spacing: 8) {
+                    Text("Name")
+                        .font(.caption.bold())
+                        .foregroundStyle(.white.opacity(0.62))
+                    Divider()
+                        .overlay(.white.opacity(0.2))
+                    TextField(text: $viewModel.playerName) {
+                        Text("Your name").foregroundStyle(.white.opacity(0.4))
+                    }
+                    .textFieldStyle(.plain)
+                    .multilineTextAlignment(.center)
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.white)
+                    .submitLabel(.done)
+                    .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
+                    .accessibilityLabel("Player name")
                 }
-                .textFieldStyle(.plain)
-                .multilineTextAlignment(.center)
-                .font(.subheadline.bold())
-                .foregroundStyle(.white)
-                .submitLabel(.done)
-                .textInputAutocapitalization(.words)
-                .autocorrectionDisabled()
                 .frame(width: 220)
+                .padding(.horizontal, 12)
                 .padding(.vertical, compact ? 8 : 10)
                 .background(.white.opacity(0.12), in: Capsule())
 
@@ -125,7 +134,13 @@ struct MainMenuView: View {
                 Button {
                     viewModel.toggleCoach()
                 } label: {
-                    Text(viewModel.coachEnabled ? "🎓 Coach: On" : "Coach: Off")
+                    HStack(spacing: 7) {
+                        if viewModel.coachEnabled {
+                            Image(systemName: "graduationcap.fill")
+                                .accessibilityHidden(true)
+                        }
+                        Text(viewModel.coachEnabled ? "Coach: On" : "Coach: Off")
+                    }
                         .font(.subheadline.bold())
                         .frame(width: 220)
                         .padding(.vertical, compact ? 8 : 10)
@@ -135,6 +150,8 @@ struct MainMenuView: View {
                         )
                         .foregroundStyle(.white)
                 }
+                .accessibilityLabel("Coach")
+                .accessibilityValue(viewModel.coachEnabled ? "On" : "Off")
                 if !compact {
                     Text("New to mahjong? Turn the coach on.")
                         .font(.caption)
