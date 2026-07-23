@@ -49,15 +49,24 @@ struct RootView: View {
 /// first game's start-up hitch.
 private struct WarmupView: View {
     @State private var scene: SKScene = {
-        let scene = SKScene(size: CGSize(width: 2, height: 2))
+        let scene = SKScene(size: CGSize(width: 40, height: 40))
         scene.backgroundColor = .clear
+        // Draw an actual textured tile, not an empty scene: the board's
+        // start-up hitch is Metal compiling the TEXTURED-sprite pipeline and
+        // uploading tile textures to the GPU on first draw. An empty warm-up
+        // scene compiles neither. One real sprite here does both while the
+        // player reads the menu, so New Game goes straight to the deal.
+        let node = SKSpriteNode(texture: TileArt.face(for: .suited(.dots, 1)))
+        node.size = CGSize(width: 24, height: 32)
+        node.position = CGPoint(x: 20, y: 20)
+        scene.addChild(node)
         return scene
     }()
 
     var body: some View {
         SpriteView(scene: scene, options: [.allowsTransparency])
-            .frame(width: 2, height: 2)
-            .opacity(0.01)
+            .frame(width: 40, height: 40)
+            .opacity(0.02)
             .allowsHitTesting(false)
             .onAppear {
                 TileArt.prewarm()

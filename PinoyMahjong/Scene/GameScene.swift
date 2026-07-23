@@ -314,7 +314,7 @@ final class GameScene: SKScene {
 
     private var humanTileSize: CGSize { CGSize(width: 44 * bs, height: 58 * bs) }
     private var backTileSize: CGSize { CGSize(width: 17 * bs, height: 23 * bs) }
-    private var riverTileSize: CGSize { CGSize(width: 25 * bs, height: 33 * bs) }
+    private var riverTileSize: CGSize { CGSize(width: 21 * bs, height: 28 * bs) }
     private var meldTileSize: CGSize { CGSize(width: 27 * bs, height: 36 * bs) }
 
     private func tileSprite(_ tile: Tile, size: CGSize, faceUp: Bool = true) -> SKSpriteNode {
@@ -920,7 +920,11 @@ final class GameScene: SKScene {
 
     private func riverSlot(for seat: Seat, index: Int, pending: Bool = false) -> CGPoint {
         let f = frame(for: seat)
-        let perRow = 7
+        // Narrower rows (6, was 7) keep each seat's river a compact block that
+        // stays in its own quadrant. With four rivers pinwheeled around the
+        // center label on a short landscape board, a wide row sprawls into the
+        // neighbours; 6 columns of the smaller river tile reads as one tidy pile.
+        let perRow = 6
         let slot = pending ? max(index - 1, 0) : index
         let row = slot / perRow
         let column = slot % perRow
