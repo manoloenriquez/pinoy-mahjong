@@ -240,13 +240,10 @@ public enum Coach {
             melds.append(Meld(kind: .kang, tiles: Array(repeating: discard, count: 4), isExposed: true))
             return ShantenEstimator.distanceToWin(concealed: concealed, melds: melds)
         case .pung:
-            for _ in 0..<2 {
-                concealed.remove(at: concealed.firstIndex(of: discard)!)
-            }
+            concealed.removeFirstOccurrences(of: repeatElement(discard, count: 2))
             melds.append(Meld(kind: .pung, tiles: Array(repeating: discard, count: 3), isExposed: true))
         case .chow(let a, let b):
-            concealed.remove(at: concealed.firstIndex(of: a)!)
-            concealed.remove(at: concealed.firstIndex(of: b)!)
+            concealed.removeFirstOccurrences(of: [a, b])
             melds.append(Meld(kind: .chow, tiles: [a, b, discard], isExposed: true))
         }
 

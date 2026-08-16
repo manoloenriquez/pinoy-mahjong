@@ -423,9 +423,7 @@ public enum Reducer {
         if let meldClaim = claims.first(where: { $0.claim == .kang }) ?? claims.first(where: { $0.claim == .pung }) {
             let seat = meldClaim.seat
             let copies = meldClaim.claim == .kang ? 3 : 2
-            for _ in 0..<copies {
-                state[seat].concealed.remove(at: state[seat].concealed.firstIndex(of: discard)!)
-            }
+            state[seat].concealed.removeFirstOccurrences(of: repeatElement(discard, count: copies))
             let meld = Meld(kind: meldClaim.claim == .kang ? .kang : .pung,
                             tiles: Array(repeating: discard, count: copies + 1),
                             isExposed: true)
@@ -454,8 +452,7 @@ public enum Reducer {
         if let chowClaim = claims.first(where: { if case .chow = $0.claim { true } else { false } }),
            case .chow(let a, let b) = chowClaim.claim {
             let seat = chowClaim.seat
-            state[seat].concealed.remove(at: state[seat].concealed.firstIndex(of: a)!)
-            state[seat].concealed.remove(at: state[seat].concealed.firstIndex(of: b)!)
+            state[seat].concealed.removeFirstOccurrences(of: [a, b])
             let meld = Meld(kind: .chow, tiles: [a, b, discard], isExposed: true)
             state[seat].melds.append(meld)
             state.lastTileFromWall = false

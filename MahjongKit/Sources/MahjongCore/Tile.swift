@@ -80,3 +80,19 @@ extension Tile {
         }
     }
 }
+
+extension Array where Element == Tile {
+    /// Removes the first occurrence of each tile in `tiles`, in order.
+    ///
+    /// Callers guarantee every tile is present (claim legality is checked
+    /// before any hand mutation), so a missing tile is an engine invariant
+    /// violation and traps rather than silently continuing.
+    public mutating func removeFirstOccurrences(of tiles: some Sequence<Tile>) {
+        for tile in tiles {
+            guard let index = firstIndex(of: tile) else {
+                preconditionFailure("Tile \(tile.notation) not present to remove")
+            }
+            remove(at: index)
+        }
+    }
+}
