@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  engine-tests:
+    name: MahjongKit tests
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift version
+        run: swift --version
+      - name: Run tests (57 tests, incl. 50 seeded bot-vs-bot games)
+        working-directory: MahjongKit
+        run: swift test
+
+  app-build:
+    name: App simulator build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: PinoyMahjong
+        run: xcodegen generate
+      - name: Build (unsigned, generic simulator destination)
+        run: >
+          xcodebuild
+          -project PinoyMahjong/PinoyMahjong.xcodeproj
+          -scheme PinoyMahjong
+          -destination 'generic/platform=iOS Simulator'
+          build
+          CODE_SIGNING_ALLOWED=NO
