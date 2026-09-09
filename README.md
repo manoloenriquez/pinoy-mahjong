@@ -68,6 +68,20 @@ Toggle **Coach** on the main menu. A fully offline, deterministic advisor (`Mahj
 - Disconnects: a dropped player's seat converts to a bot mid-hand (banner on every device); if the host leaves, peers get an alert and return to the menu.
 - v1 limitations (by design): full-state replication (a debugged device could peek at hands), no rejoin/host migration, backgrounding = disconnect, multiplayer sessions aren't saved/resumable, coach disabled.
 
+## Accessibility
+
+- The SpriteKit board is pixels only, so `Views/BoardAccessibilityOverlay.swift` publishes it to VoiceOver as a few elements: a **Table** summary (round wind, dealer, wall count, whose turn), one element per **opponent** (exposed sets, flowers, last discard), and an adjustable **Your hand** element — swipe up/down to move the selection tile by tile, double-tap to discard, with **Win** / **Kang** as custom actions when legal. Claim prompts, the result sheet, menu, and lobby are ordinary SwiftUI controls with labels, values, and selected traits.
+- Known limits: rivers and melds are summarised per seat, not individually navigable (the Log panel lists every discard as plain text); animations carry no VoiceOver announcements beyond the state change. Full VoiceOver play is therefore possible but slower than sighted play — documented per PRD NFR-18.
+- Nothing is conveyed by colour alone: selection lifts the tile, turn state has a text chip, coach picks carry an icon and text, selected menu segments carry a checkmark, the Log chip switches icon when open.
+
+## Known limitations (by design, see PRD.md)
+
+- **Backgrounding ends multiplayer.** Swiping home leaves the table: a peer's seat converts to a bot, a host's exit ends the game for everyone. Control Center / notification pulls (`.inactive`) do not. No rejoin, no host migration.
+- **Sessions are open-ended.** The round wind wraps North → East after sixteen deal passes; there is no target score or final standings screen.
+- **Full-state replication.** Peers receive the whole `GameState` on resync, so a modified client could inspect concealed hands. Nearby play is trusted-table play.
+- **Saves are versioned.** `SessionState.currentVersion` is bumped when the format changes; an unreadable or newer-format file is deleted rather than offered as Resume.
+- **Physical-device multiplayer** needs the manual pass in `docs/device-test-checklist.md` — CI proves the protocol in-process only.
+
 ## Notes
 
 - All rules live in `MahjongCore` and read from `RuleSet` data; ship preset is `RuleSet.standard` (joker off). The AI and UI never re-derive rules — they ask `Reducer.legalActions`/`legalClaims`.
