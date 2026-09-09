@@ -4,6 +4,7 @@ import MahjongCore
 struct WinSheetView: View {
     let outcome: Outcome
     let viewModel: GameViewModel
+    @State private var confirmHostQuit = false
 
     var body: some View {
         VStack(spacing: 18) {
@@ -50,7 +51,13 @@ struct WinSheetView: View {
 
             HStack(spacing: 12) {
                 Button {
-                    viewModel.quitToMenu()
+                    // The host's exit ends the table for everyone — confirm
+                    // here exactly as the in-game Menu button does (FR-MP-10).
+                    if viewModel.isHost {
+                        confirmHostQuit = true
+                    } else {
+                        viewModel.quitToMenu()
+                    }
                 } label: {
                     Text(viewModel.isHost ? "End Game" : "Menu")
                         .frame(width: 110)
@@ -85,6 +92,18 @@ struct WinSheetView: View {
         }
         .padding(.vertical, 28)
         .presentationDetents([.medium])
+        // "Keep Playing" only dismisses the dialog; the result sheet stays up
+        // until the host deals the next hand.
+        .confirmationDialog(
+            "End the game for everyone at the table?",
+            isPresented: $confirmHostQuit,
+            titleVisibility: .visible
+        ) {
+            Button("End Game", role: .destructive) {
+                viewModel.quitToMenu()
+            }
+            Button("Keep Playing", role: .cancel) {}
+        }
     }
 
     private func row(_ label: String, _ value: String) -> some View {

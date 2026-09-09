@@ -58,8 +58,15 @@ final class GameViewModel {
     /// Set once per hand when the outcome lands, so bookkeeping never runs twice.
     private var outcomeRecorded = false
 
-    var hasSavedSession: Bool {
-        SessionStore.hasSession
+    /// Whether the menu should offer Resume. Cached on purpose:
+    /// `SessionStore.hasSession` decodes the file to prove it is resumable,
+    /// and the menu reads this on every layout pass (twice per pass under
+    /// ViewThatFits, and on every keystroke in the name field), so it is
+    /// refreshed only at the points that can change the answer.
+    private(set) var hasSavedSession = SessionStore.hasSession
+
+    private func refreshSavedSessionFlag() {
+        hasSavedSession = SessionStore.hasSession
     }
 
     /// Claim prompt shown to the human during a claim window.
@@ -128,6 +135,9 @@ final class GameViewModel {
     private(set) var coachAdvice: CoachAdvice?
     /// One-time beginner tip accompanying the advice, when one is due.
     private(set) var coachTip: String?
+    /// The tip's key, held until a view reports the tip was actually shown
+    /// (`coachTipShown`) — only then is it retired in UserDefaults.
+    private var pendingTipKey: String?
 
     /// The newest settled discard on the board (the persistent marker).
     /// Display state reconstructed from events, never part of GameState. When
@@ -331,22 +341,18 @@ final class GameViewModel {
         beginPlayIfReady()
     }
 
-    /// Deals the next hand of the session: máno keeps the deal on a win, the
-    /// deal passes right on any loss, and (flagged simplification) the dealer
-    /// keeps the deal on a drawn hand. Round wind advances every four passes.
+    /// Deals the next hand of the session. Dealer retention and round-wind
+    /// rotation are engine policy (`HandRotation`), not decided here.
     /// Host-only in multiplayer — peers wait for the `.nextHand` message.
     func startNextHand(seed: UInt64 = UInt64.random(in: .min ... .max)) {
         guard !isPeer else { return }
         guard let finished = state, case .finished(let result) = finished.phase else { return }
         cancelLoop()
 
-        var dealer = finished.dealer
-        if case .won(let winner, _, _) = result, winner != finished.dealer {
-            dealer = finished.dealer.next
-            dealPasses += 1
-        }
-        let winds: [Seat] = [.east, .south, .west, .north]
-        let roundWind = winds[(dealPasses / 4) % 4]
+        let rotation = HandRotation.next(after: result, dealer: finished.dealer, dealPasses: dealPasses)
+        dealPasses = rotation.dealPasses
+        let dealer = rotation.dealer
+        let roundWind = rotation.roundWind
 
         if case .host(let transport) = role {
             transport.broadcast(.nextHand(seed: seed, dealer: dealer, roundWind: roundWind, seq: netSeq))
@@ -381,6 +387,8 @@ final class GameViewModel {
     func resumeSavedSession() {
         PerformanceTrace.beginStartup(.resume)
         guard let session = SessionStore.load() else {
+            // Unreadable file: the store has already deleted it.
+            hasSavedSession = false
             PerformanceTrace.cancelStartup()
             return
         }
@@ -850,12 +858,13 @@ final class GameViewModel {
             discardLog: discardLog,
             difficulty: sessionDifficulty
         ))
+        hasSavedSession = true
     }
 
-    func quitToMenu() {
+    func quitToMenu(hostEndReason: String = "The host ended the game.") {
         if case .host(let transport) = role {
             // Best effort — peers also detect the session drop itself.
-            transport.broadcast(.gameEnded(reason: "The host ended the game."))
+            transport.broadcast(.gameEnded(reason: hostEndReason))
         }
         cancelLoop()
         teardownMultiplayer()
@@ -865,6 +874,17 @@ final class GameViewModel {
         selectedHandTile = nil
         claimPrompt = nil
         clearCoach()
+        refreshSavedSessionFlag()
+    }
+
+    /// Backgrounding is a disconnect in multiplayer (FR-MP-12): iOS suspends
+    /// the MultipeerConnectivity session anyway, so leave explicitly and
+    /// cleanly — the host tells its peers, a peer's departure converts its
+    /// seat to a bot — instead of letting the table find out by timeout.
+    /// Solo games are saved after every committed action; nothing to do.
+    func handleAppBackgrounded() {
+        guard isMultiplayer else { return }
+        quitToMenu(hostEndReason: "The host left the table.")
     }
 
     private func cancelLoop() {
@@ -916,6 +936,26 @@ final class GameViewModel {
         coachTask = nil
         coachAdvice = nil
         coachTip = nil
+        pendingTipKey = nil
+    }
+
+    /// Views call this the moment a tip renders. Retiring a tip here (not
+    /// when it was computed) is what guarantees every beginner tip is seen
+    /// exactly once — the claim-window tips, for instance, are computed while
+    /// the full coach card is hidden and only render inside the claim prompt.
+    func coachTipShown() {
+        guard let key = pendingTipKey else { return }
+        var seen = UserDefaults.standard.stringArray(forKey: "coachTipsSeen") ?? []
+        if !seen.contains(key) {
+            seen.append(key)
+            UserDefaults.standard.set(seen, forKey: "coachTipsSeen")
+        }
+        pendingTipKey = nil
+    }
+
+    /// Forget which tips have been shown so they all appear again.
+    func resetCoachTips() {
+        UserDefaults.standard.removeObject(forKey: "coachTipsSeen")
     }
 
     /// Fire-and-forget advice computation: the turn and the claim prompt never
@@ -948,12 +988,19 @@ final class GameViewModel {
         }.value
         guard !Task.isCancelled, self.state == state else { return }
         coachAdvice = advice
-        coachTip = dueTip(for: state, advice: advice)
+        if let tip = dueTip(for: state, advice: advice) {
+            coachTip = tip.text
+            pendingTipKey = tip.key
+        } else {
+            coachTip = nil
+            pendingTipKey = nil
+        }
         syncRenderer()
     }
 
-    /// Serves each beginner tip exactly once, keyed in UserDefaults.
-    private func dueTip(for state: GameState, advice: CoachAdvice?) -> String? {
+    /// The beginner tip due for this decision, if its key hasn't been seen.
+    /// Pure lookup — nothing is marked seen until `coachTipShown()`.
+    private func dueTip(for state: GameState, advice: CoachAdvice?) -> (key: String, text: String)? {
         guard advice != nil else { return nil }
         let key: String
         if case .awaitingClaims = state.phase {
@@ -965,11 +1012,28 @@ final class GameViewModel {
         } else {
             key = "goal"
         }
-        var seen = UserDefaults.standard.stringArray(forKey: "coachTipsSeen") ?? []
+        let seen = UserDefaults.standard.stringArray(forKey: "coachTipsSeen") ?? []
         guard !seen.contains(key), let text = CoachPhrases.tips[key] else { return nil }
-        seen.append(key)
-        UserDefaults.standard.set(seen, forKey: "coachTipsSeen")
-        return text
+        return (key, text)
+    }
+
+    /// The human hand in display order — the same slots the scene draws.
+    var handSlots: [HandTileSlot] {
+        guard let state else { return [] }
+        return HandPresentation.slots(
+            concealed: state[localSeat].concealed,
+            drawnIndex: lastDrawnTileIndex,
+            sortMode: sortMode
+        )
+    }
+
+    /// Selection only — never discards. The accessibility overlay's
+    /// adjustable "Your hand" element steps through slots with this;
+    /// `tileTapped` keeps its tap-twice-to-discard semantics.
+    func selectHandSlot(_ slot: HandTileSlot) {
+        guard isHumanTurn, handSlots.contains(slot) else { return }
+        selectedHandTile = slot
+        syncRenderer()
     }
 
     func tileTapped(_ slot: HandTileSlot) {

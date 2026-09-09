@@ -53,6 +53,10 @@ struct GameContainerView: View {
                         viewModel.attachRenderer(scene)
                     }
 
+                // VoiceOver's view of the pixel board; touch passes through.
+                BoardAccessibilityOverlay(viewModel: viewModel)
+                    .allowsHitTesting(false)
+
                 overlayChrome(boardScale: boardScale, viewportHeight: proxy.size.height)
             }
             .onChange(of: viewport) { _, viewport in
@@ -133,6 +137,8 @@ struct GameContainerView: View {
                         .background(.black.opacity(0.35), in: Capsule())
                         .foregroundStyle(.white)
                 }
+                .accessibilityLabel("Sort hand")
+                .accessibilityValue(viewModel.sortMode.label)
 
                 // Animation speed — cycles Slow → Normal → Fast, mid-game OK.
                 Button {
@@ -145,6 +151,8 @@ struct GameContainerView: View {
                         .background(.black.opacity(0.35), in: Capsule())
                         .foregroundStyle(.white)
                 }
+                .accessibilityLabel("Game speed")
+                .accessibilityValue(viewModel.speed.label)
 
                 Spacer()
 
@@ -166,13 +174,17 @@ struct GameContainerView: View {
                 Button {
                     showsDiscardLog.toggle()
                 } label: {
-                    Label("Log", systemImage: "list.bullet.rectangle")
+                    // Open state is carried by the filled icon as well as the
+                    // tint, so it never depends on colour alone (NFR-16).
+                    Label("Log", systemImage: showsDiscardLog ? "list.bullet.rectangle.fill" : "list.bullet.rectangle")
                         .font(.footnote.bold())
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                         .background(showsDiscardLog ? .white.opacity(0.25) : .black.opacity(0.35), in: Capsule())
                         .foregroundStyle(.white)
                 }
+                .accessibilityLabel("Discard log")
+                .accessibilityValue(showsDiscardLog ? "Open" : "Closed")
 
                 if viewModel.isHumanTurn {
                     Text("Your turn")
@@ -230,8 +242,10 @@ struct GameContainerView: View {
             // overlays over the board for the same decision.
             if viewModel.coachEnabled, viewModel.claimPrompt == nil, let advice = viewModel.coachAdvice {
                 HStack {
-                    CoachView(advice: advice, tip: viewModel.coachTip)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+                    CoachView(advice: advice, tip: viewModel.coachTip) {
+                        viewModel.coachTipShown()
+                    }
+                    .transition(.move(edge: .leading).combined(with: .opacity))
                     Spacer()
                 }
                 .padding(.leading, 16)

@@ -14,14 +14,18 @@ private final class NullRenderer: BoardRenderer {
     func updateDisplay(_ display: BoardDisplay) {}
 }
 
-/// A transport wrapper that can silently swallow selected messages — the
-/// loopback pair is otherwise lossless, which leaves the gap/resync/watchdog
-/// recovery paths untested.
+/// A transport wrapper that can silently swallow, rewrite, or just observe
+/// outgoing messages — the loopback pair is otherwise lossless, which would
+/// leave the gap/mismatch/resync/watchdog recovery paths untested.
 @MainActor
 private final class LossyTransport: GameTransport {
     private let inner: LoopbackTransport
     /// Return true to drop the outgoing message on the floor.
     var shouldDrop: (NetMessage) -> Bool = { _ in false }
+    /// Rewrite an outgoing message (fault injection for corrupted payloads).
+    var transform: (NetMessage) -> NetMessage = { $0 }
+    /// Sees every message that actually goes out, after drop and transform.
+    var onSend: (NetMessage) -> Void = { _ in }
     private(set) var droppedCount = 0
 
     init(wrapping inner: LoopbackTransport) {
@@ -43,7 +47,9 @@ private final class LossyTransport: GameTransport {
             droppedCount += 1
             return
         }
-        inner.send(message, to: peerID)
+        let outgoing = transform(message)
+        onSend(outgoing)
+        inner.send(outgoing, to: peerID)
     }
 
     func disconnect() {
@@ -104,10 +110,38 @@ struct MultiplayerLoopbackTests {
         }
     }
 
-    @Test("A full hand converges on both devices", .timeLimit(.minutes(5)))
+    /// Like `makeGame`, but both wires are wrapped so a test can observe or
+    /// tamper with traffic in either direction.
+    private func makeObservedGame(seed: UInt64) -> (
+        host: GameViewModel, peer: GameViewModel, renderers: [NullRenderer],
+        hostWire: LossyTransport, peerWire: LossyTransport
+    ) {
+        let (hostT, peerT) = LoopbackTransport.pair()
+        let hostWire = LossyTransport(wrapping: hostT)
+        let peerWire = LossyTransport(wrapping: peerT)
+        let config = makeConfig(hostID: hostT.localPeerID, peerID: peerT.localPeerID, seed: seed)
+        let host = GameViewModel()
+        let peer = GameViewModel()
+        let renderers = [NullRenderer(), NullRenderer()]
+        host.attachRenderer(renderers[0])
+        peer.attachRenderer(renderers[1])
+        host.selectSpeed(.fast)
+        host.startMultiplayerGame(config: config, transport: hostWire, isHost: true)
+        peer.startMultiplayerGame(config: config, transport: peerWire, isHost: false)
+        return (host, peer, renderers, hostWire, peerWire)
+    }
+
+    @Test("A full hand converges on both devices with no resync", .timeLimit(.minutes(5)))
     func fullHandConverges() async throws {
-        let (host, peer, renderers) = makeGame(seed: 20_260_722)
+        let (host, peer, renderers, _, peerWire) = makeObservedGame(seed: 20_260_722)
         defer { _ = renderers }
+        // "Identical state after every commit" (AC-7) means the peer never
+        // had to fall back on a snapshot — count the repair path explicitly,
+        // otherwise a diverge-then-resync run would pass on final equality.
+        var resyncRequests = 0
+        peerWire.onSend = { message in
+            if case .resyncRequest = message { resyncRequests += 1 }
+        }
 
         var ticks = 0
         while (host.outcome == nil || peer.outcome == nil), ticks < 4000 {
@@ -124,6 +158,7 @@ struct MultiplayerLoopbackTests {
         #expect(MessageCodec.checksum(of: hostState) == MessageCodec.checksum(of: peerState))
         #expect(host.markers == peer.markers)
         #expect(host.outcome == peer.outcome)
+        #expect(resyncRequests == 0, "peer diverged and recovered via \(resyncRequests) resync(s)")
 
         // The host deals the next hand; the peer follows the wire message.
         host.startNextHand(seed: 7)
@@ -262,6 +297,13 @@ struct MultiplayerLoopbackTests {
             }
             return false
         }
+        // Prove the repair path actually ran — final equality alone would
+        // also pass if the lost commit happened not to matter.
+        let peerWire = LossyTransport(wrapping: peerT)
+        var resyncRequests = 0
+        peerWire.onSend = { message in
+            if case .resyncRequest = message { resyncRequests += 1 }
+        }
         let config = makeConfig(hostID: hostT.localPeerID, peerID: peerT.localPeerID, seed: 777)
         let host = GameViewModel()
         let peer = GameViewModel()
@@ -270,7 +312,7 @@ struct MultiplayerLoopbackTests {
         peer.attachRenderer(renderers[1])
         host.selectSpeed(.fast)
         host.startMultiplayerGame(config: config, transport: lossyHost, isHost: true)
-        peer.startMultiplayerGame(config: config, transport: peerT, isHost: false)
+        peer.startMultiplayerGame(config: config, transport: peerWire, isHost: false)
 
         var ticks = 0
         while (host.outcome == nil || peer.outcome == nil), ticks < 4000 {
@@ -281,11 +323,53 @@ struct MultiplayerLoopbackTests {
         }
 
         #expect(lossyHost.droppedCount == 1, "the fault was never injected")
+        #expect(resyncRequests >= 1, "the gap never triggered a resync")
         #expect(host.outcome != nil && peer.outcome != nil, "hand never finished after the drop")
         let hostState = try #require(host.state)
         let peerState = try #require(peer.state)
         #expect(MessageCodec.checksum(of: hostState) == MessageCodec.checksum(of: peerState))
         #expect(host.markers == peer.markers)
+        host.quitToMenu()
+        peer.quitToMenu()
+    }
+
+    @Test("A corrupted commit checksum triggers a resync that heals the peer", .timeLimit(.minutes(5)))
+    func corruptedChecksumResyncs() async throws {
+        let (host, peer, renderers, hostWire, peerWire) = makeObservedGame(seed: 6_174)
+        defer { _ = renderers }
+        // The 5th commit reaches the peer with a checksum that can't match
+        // its (correct) post-apply state: NFR-07's mismatch path, distinct
+        // from the sequence-gap path exercised by `droppedCommitResyncs`.
+        var commitsSeen = 0
+        var corrupted = 0
+        hostWire.transform = { message in
+            guard case .commit(let action, let seq, _) = message else { return message }
+            commitsSeen += 1
+            guard commitsSeen == 5 else { return message }
+            corrupted += 1
+            return .commit(action: action, seq: seq, checksum: "deadbeef")
+        }
+        var resyncRequests = 0
+        peerWire.onSend = { message in
+            if case .resyncRequest = message { resyncRequests += 1 }
+        }
+
+        var ticks = 0
+        while (host.outcome == nil || peer.outcome == nil), ticks < 4000 {
+            autoplay(host)
+            autoplay(peer)
+            try await Task.sleep(for: .milliseconds(25))
+            ticks += 1
+        }
+
+        #expect(corrupted == 1, "the fault was never injected")
+        #expect(resyncRequests >= 1, "checksum mismatch never triggered a resync")
+        #expect(host.outcome != nil && peer.outcome != nil, "hand never finished after the mismatch")
+        let hostState = try #require(host.state)
+        let peerState = try #require(peer.state)
+        #expect(MessageCodec.checksum(of: hostState) == MessageCodec.checksum(of: peerState))
+        #expect(host.markers == peer.markers)
+        #expect(host.outcome == peer.outcome)
         host.quitToMenu()
         peer.quitToMenu()
     }

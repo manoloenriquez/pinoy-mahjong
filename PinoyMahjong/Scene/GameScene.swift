@@ -895,15 +895,19 @@ final class GameScene: SKScene {
             robTile = tile
         }
 
+        // A concealed kang is hidden information: every other seat sees four
+        // tile backs (FR-UX-02). Only the owner sees the faces, tinted darker
+        // so the strip still reads as "concealed" from their own side.
+        let ownerView = seat == localSeat
         for placement in placements {
-            let sprite = tileSprite(placement.tile, size: meldTileSize)
+            let sprite = tileSprite(placement.tile, size: meldTileSize, faceUp: placement.exposed || ownerView)
             sprite.position = position(
                 from: origin,
                 rotation: f.rotation,
                 offset: placement.offset * scale
             )
             sprite.zRotation = f.rotation
-            if !placement.exposed {
+            if !placement.exposed, ownerView {
                 sprite.color = .black
                 sprite.colorBlendFactor = 0.18 // concealed kang reads darker
             }

@@ -5,6 +5,7 @@ import MahjongCore
 struct RootView: View {
     @State private var viewModel = GameViewModel()
     @State private var lobby: LobbyViewModel?
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -32,6 +33,18 @@ struct RootView: View {
         }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
+        // Backgrounding is a disconnect in multiplayer (FR-MP-12): a lobby
+        // is abandoned and a table is left cleanly. Only `.background`
+        // counts — `.inactive` (Control Center, Siri, an incoming-call
+        // banner) is ignored so a brief interruption never ends a game.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .background else { return }
+            if let lobby {
+                lobby.cancel()
+                self.lobby = nil
+            }
+            viewModel.handleAppBackgrounded()
+        }
     }
 
     private func openLobby(_ mode: LobbyViewModel.Mode) {

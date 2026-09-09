@@ -6,6 +6,9 @@ import MahjongAI
 struct CoachView: View {
     let advice: CoachAdvice
     let tip: String?
+    /// Fired when a tip is actually on screen — that is the moment it counts
+    /// as "seen", never when it was merely computed.
+    let onTipShown: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -29,6 +32,10 @@ struct CoachView: View {
                 .font(.caption2.italic())
                 .foregroundStyle(.white.opacity(0.75))
                 .fixedSize(horizontal: false, vertical: true)
+                // `.id(tip)` re-runs onAppear when the text changes while the
+                // panel stays up (a new tip landing over an old one).
+                .id(tip)
+                .onAppear(perform: onTipShown)
             }
         }
         .padding(12)

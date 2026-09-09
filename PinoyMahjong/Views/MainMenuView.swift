@@ -152,10 +152,29 @@ struct MainMenuView: View {
                 }
                 .accessibilityLabel("Coach")
                 .accessibilityValue(viewModel.coachEnabled ? "On" : "Off")
+                // Long-press works on every screen size; the roomy layout
+                // also shows the reset inline so it is discoverable.
+                .contextMenu {
+                    Button("Reset beginner tips") {
+                        viewModel.resetCoachTips()
+                    }
+                }
                 if !compact {
-                    Text("New to mahjong? Turn the coach on.")
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.55))
+                    if viewModel.coachEnabled {
+                        Button {
+                            viewModel.resetCoachTips()
+                        } label: {
+                            Text("Reset beginner tips")
+                                .font(.caption)
+                                .underline()
+                                .foregroundStyle(.white.opacity(0.65))
+                        }
+                        .accessibilityHint("Shows every one-time coach tip again")
+                    } else {
+                        Text("New to mahjong? Turn the coach on.")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
                 }
 
                 optionRow(
@@ -191,7 +210,16 @@ struct MainMenuView: View {
                 Button {
                     select(index)
                 } label: {
-                    Text(option.label)
+                    // Checkmark + tint: the selected segment never relies on
+                    // colour alone (NFR-16).
+                    HStack(spacing: 3) {
+                        if option.selected {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .accessibilityHidden(true)
+                        }
+                        Text(option.label)
+                    }
                         .font(.caption.bold())
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
@@ -201,6 +229,8 @@ struct MainMenuView: View {
                         )
                         .foregroundStyle(option.selected ? .black : .white)
                 }
+                .accessibilityLabel("\(title): \(option.label)")
+                .accessibilityAddTraits(option.selected ? [.isSelected] : [])
             }
         }
     }
