@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Export options for an App Store Connect (TestFlight) build.
+  Used by `xcodebuild -exportArchive` — see docs/testflight-release.md.
+
+  `method` is `app-store-connect` on Xcode 15.3+; older Xcode calls the same
+  thing `app-store`. `signingStyle: automatic` matches CODE_SIGN_STYLE in
+  project.yml, so Xcode fetches the Apple Distribution certificate and the
+  App Store provisioning profile for team L8Y7B5Z7EQ itself.
+-->
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>app-store-connect</string>
+	<key>teamID</key>
+	<string>L8Y7B5Z7EQ</string>
+	<key>signingStyle</key>
+	<string>automatic</string>
+	<key>uploadSymbols</key>
+	<true/>
+	<key>destination</key>
+	<string>export</string>
+</dict>
+</plist>
