@@ -16,7 +16,7 @@ Devices: ____________________  Build: ________  Date: ________
 ## Discovery and join
 
 - [ ] Host taps **Host**. The Local Network prompt appears on first use and
-      explains why ("find nearby players and play together").
+      explains why ("find friends nearby and play together. No internet connection is used.").
 - [ ] Each joiner taps **Join** and sees the host within ~10 s.
 - [ ] Joiner taps the host; the roster shows on every device within ~5 s,
       with the right names in the right seats (host is always East).
@@ -38,10 +38,11 @@ Devices: ____________________  Build: ________  Date: ________
 ## Disconnects
 
 - [ ] Force-quit a **peer** mid-hand. Within a few seconds every remaining
-      device shows "<name> disconnected — a bot takes over" and the hand
-      continues with the bot playing that seat.
+      device shows a banner and the hand
+      continues with the bot playing that seat ("<name> left — a bot plays
+      their seat").
 - [ ] Force-quit the **host** mid-hand. Every peer gets the "Game over"
-      alert and returns to the menu on OK.
+      alert ("Lost connection to <host>'s table…") and returns to the menu on OK.
 - [ ] Background a **peer** (swipe home). It leaves the table: the other
       devices see the bot-takeover banner, and the backgrounded device is on
       the main menu when brought back.
@@ -49,6 +50,18 @@ Devices: ____________________  Build: ________  Date: ________
       alert; the host is on the main menu when brought back.
 - [ ] Pull down Control Center briefly on any device: nothing happens to the
       game (`.inactive` is deliberately ignored).
+
+## Permission and failure paths (build 1.0 (2) additions)
+
+- [ ] Settings → Privacy & Security → Local Network → turn Pinoy Mahjong
+      **off**, then open Host and Join. Both show "Pinoy Mahjong can't look
+      for nearby players" with **Open Settings**, not an endless spinner.
+      (If iOS does not report the failure, note how long the spinner runs.)
+- [ ] Joiner taps a host, then the host walks out of range or force-quits
+      before accepting: within ~25 s the joiner returns to the list with
+      "<host> didn't answer…" or "Couldn't connect to <host>…".
+- [ ] A build older than 1.0 (2) and this build: the host refuses the joiner
+      with the "Different app versions" message (protocol v2 vs v3).
 
 ## Sanity
 

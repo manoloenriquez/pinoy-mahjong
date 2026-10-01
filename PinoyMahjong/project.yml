@@ -19,7 +19,32 @@ schemes:
       config: Debug
       targets:
         - PinoyMahjongTests
+  # Slow, simulator-driven smoke test (plays real hands through the UI and
+  # saves screenshots). Kept out of the main scheme so CI's unit run stays
+  # fast; run it with -scheme PinoyMahjongUITests.
+  PinoyMahjongUITests:
+    build:
+      targets:
+        PinoyMahjong: all
+        PinoyMahjongUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - PinoyMahjongUITests
 targets:
+  PinoyMahjongUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: PinoyMahjong
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: true
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: L8Y7B5Z7EQ
   PinoyMahjongTests:
     type: bundle.unit-test
     platform: iOS
@@ -56,7 +81,12 @@ targets:
     info:
       path: Info.plist
       properties:
-        NSLocalNetworkUsageDescription: "Pinoy Mahjong uses the local network to find nearby players and play together."
+        # XcodeGen writes literal 1.0 / 1 into the generated plist unless
+        # told otherwise, and file values beat build settings — so without
+        # these, bumping CURRENT_PROJECT_VERSION never changes the build.
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSLocalNetworkUsageDescription: "Pinoy Mahjong uses your local network to find friends nearby and play together. No internet connection is used."
         NSBonjourServices: [_pnymahjong._tcp, _pnymahjong._udp]
     settings:
       base:
@@ -78,5 +108,5 @@ targets:
         # gitignored generated project) so it survives `xcodegen generate`.
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: L8Y7B5Z7EQ
-        CURRENT_PROJECT_VERSION: 1
+        CURRENT_PROJECT_VERSION: 2
         MARKETING_VERSION: "1.0"

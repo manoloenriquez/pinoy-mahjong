@@ -175,6 +175,9 @@ Has two to four people in the same place and wants to play on personal devices w
 - **FR-RULE-12:** A Kang must count as a Pung for All Pung. A concealed Kang must not break All Up.
 - **FR-RULE-13:** Jokers must remain disabled in the shipped ruleset.
 - **FR-RULE-14:** Replacement tiles must come from the wall tail; the current product does not model a separate dead wall.
+- **FR-RULE-15:** When a winning hand can be read as more than one set of five sets + pair, it must be scored with the reading worth the most markers (ties keep the detector's deterministic first reading).
+- **FR-RULE-16:** A Kang (concealed, claimed, or upgrade) is legal only while the wall holds at least one tile for its replacement.
+- The canonical, player-facing rules are `docs/GAME_RULES.md`; the in-app How to Play mirrors it.
 
 ### 8.4 Human interaction and board presentation
 
@@ -196,16 +199,16 @@ Has two to four people in the same place and wants to play on personal devices w
 
 - **FR-AI-01:** Bots must choose only from actions enumerated as legal by the shared rules engine.
 - **FR-AI-02:** Bot decisions must be pure and deterministic for the same game state, seat, rules, difficulty, and action history.
-- **FR-AI-03:** Normal difficulty must use the baseline heuristic strategy.
+- **FR-AI-03:** Normal difficulty must use the baseline heuristic strategy with an occasional deterministic second-best discard (skill 0.8) plus tile efficiency over visible information (discards and exposed melds only). *(Revised 1 October 2026, launch review.)*
 - **FR-AI-04:** Easy difficulty must sometimes choose a second-best discard or miss a marginal claim through a deterministic, replay-safe mechanism.
-- **FR-AI-05:** Hard difficulty must use more aggressive claim behavior and terminal-tile shedding than Normal.
+- **FR-AI-05:** Hard difficulty must use more aggressive claim behavior and terminal-tile shedding than Normal, and must defend (discard safer tiles) when an opponent shows three or more exposed sets. No difficulty may read concealed hands, other seats' concealed kangs, or the wall.
 - **FR-AI-06:** A complete all-bot hand must always terminate in a win or exhausted-wall draw without an illegal transition or deadlock.
 
 ### 8.6 Beginner coach
 
 - **FR-COACH-01:** Coach must operate entirely offline and use the same legal actions and distance-to-win analysis available to bots.
 - **FR-COACH-02:** Coach must recommend one legal move for each local-player discard or claim decision when advice is available.
-- **FR-COACH-03:** Coach must provide a short, plain-language reason and visually mark the recommendation.
+- **FR-COACH-03:** Coach must provide a short, plain-language reason and visually mark the recommendation. Coach has three levels: Off, Hints (principle first, the pick revealed on "Show me"), and Full. When a discard leaves the hand one tile from winning, Coach names the winning tiles.
 - **FR-COACH-04:** Coach output must be presentation-only and must never mutate game state or submit a move.
 - **FR-COACH-05:** Beginner tips must be contextual and shown once per concept unless local preferences are reset.
 - **FR-COACH-06:** Coach must be disabled in multiplayer for the current release.
@@ -346,7 +349,7 @@ The current product baseline is acceptable when all of the following are true:
 5. **Language:** Is English-only presentation sufficient, or should Filipino/Tagalog localization be included?
 6. **Settings:** Should sound and haptics receive independent on/off controls?
 7. **New Game overwrite:** Should New Game require confirmation when a resumable solo session exists?
-8. **Rules education:** Does the app need a standalone How to Play/rules reference in addition to Coach?
+8. **Rules education:** ~~Does the app need a standalone How to Play/rules reference in addition to Coach?~~ Resolved 1 October 2026: How to Play ships (menu and in-game), mirroring `docs/GAME_RULES.md`.
 9. **Multiplayer privacy:** Should a later protocol send each peer a redacted view instead of the full canonical state?
 10. **Instrumentation:** Are privacy-preserving, opt-in diagnostics needed, or should all outcome measurement remain external to the app?
 
@@ -371,7 +374,6 @@ Future work should be prioritized only after rules validation, accessibility rev
 
 - multiplayer rejoin and host migration;
 - concealed-hand-safe network replication;
-- a standalone rules reference and guided tutorial;
 - additional validated Filipino house-rule presets;
 - localization;
 - optional online private tables;
