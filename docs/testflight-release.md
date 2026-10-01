@@ -1,21 +1,20 @@
 # Shipping a TestFlight build
 
-The repo builds a valid App Store archive today, but this machine has no
-credentials to sign or upload one. The one-time setup below needs an Apple ID
-sign-in, so it has to be done by a person; everything after it is scriptable.
-
 Bundle identifier: `com.manoloenriquez.PinoyMahjong` · Team: `L8Y7B5Z7EQ`
 
-## What's missing right now
+## Current state (1 October 2026)
 
-| Requirement | State | Where it comes from |
-| --- | --- | --- |
-| Apple Distribution certificate | **absent** (only an Apple Development cert) | Xcode → Settings → Accounts |
-| App Store provisioning profile | **absent** (no profiles installed) | issued automatically on first signed archive |
-| App Store Connect app record | unknown, likely absent | appstoreconnect.apple.com |
-| App Store Connect API key | **absent** | App Store Connect → Users and Access |
-| Release archive builds | **verified** — `ARCHIVE SUCCEEDED`, 1.0 (1) | this repo |
-| App icons, export-compliance key | **present** | `Assets.xcassets`, `project.yml` |
+Build **1.0 (2)** was archived and uploaded from this machine with
+`xcodebuild -exportArchive -allowProvisioningUpdates` and `destination =
+upload`. Xcode's signed-in account supplied cloud-managed distribution
+signing, and an App Store provisioning profile for the bundle ID already
+existed, so no API key or local Apple Distribution certificate was needed.
+
+What still needs a person in App Store Connect after each upload:
+
+- confirm the build finished processing (5–30 minutes);
+- paste the "What to Test" notes (below) into TestFlight;
+- add testers or a group.
 
 ## One-time setup
 
@@ -38,8 +37,10 @@ Bundle identifier: `com.manoloenriquez.PinoyMahjong` · Team: `L8Y7B5Z7EQ`
 ### 1. Bump the build number
 
 `CURRENT_PROJECT_VERSION` in `PinoyMahjong/project.yml` must be unique for a
-given `MARKETING_VERSION`. It is `1.0 (1)` right now, which is fine for the
-first-ever upload; every upload after that needs the build incremented.
+given `MARKETING_VERSION`. The last upload was `1.0 (2)`; the next must be 3 or
+higher. (Before 1.0 (2) the generated Info.plist hardcoded build 1, so bumps
+were silently ignored — `project.yml` now maps both keys to build settings.
+Check `CFBundleVersion` in the archived app if in doubt.)
 
 ```bash
 cd PinoyMahjong && xcodegen generate
@@ -52,7 +53,7 @@ cd MahjongKit && swift test
 ```
 
 ```bash
-xcodebuild -project PinoyMahjong/PinoyMahjong.xcodeproj -scheme PinoyMahjong -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test CODE_SIGNING_ALLOWED=NO
+xcodebuild -project PinoyMahjong/PinoyMahjong.xcodeproj -scheme PinoyMahjong -destination 'platform=iOS Simulator,id=<UDID>' test CODE_SIGNING_ALLOWED=NO
 ```
 
 ### 3. Ship it
@@ -61,7 +62,8 @@ xcodebuild -project PinoyMahjong/PinoyMahjong.xcodeproj -scheme PinoyMahjong -de
 certificate and profile creation, and prompts through anything missing:
 Product → Archive → Organizer → Distribute App → App Store Connect → Upload.
 
-**The command-line path**, once the API key exists:
+**The command-line path** (used for 1.0 (2); works with Xcode's signed-in
+account, no API key needed when `destination` is `upload`):
 
 ```bash
 xcodebuild -project PinoyMahjong/PinoyMahjong.xcodeproj -scheme PinoyMahjong -configuration Release -destination 'generic/platform=iOS' -archivePath build/PinoyMahjong.xcarchive archive -allowProvisioningUpdates
@@ -88,10 +90,28 @@ step upload directly, collapsing the last two commands into one.
 - **External testers** need a Beta App Review first, plus a description of
   what to test and a contact email. Review is usually under 24 hours.
 
+## What to Test — 1.0 (2)
+
+Paste into TestFlight → Test Information → What to Test:
+
+```
+New in this build:
+• How to Play: ten short illustrated lessons plus a glossary (main menu, or the ? button in game).
+• Coach now has Hints (explains the idea, tap Show me for the tile) and Full. It tells you which tiles you're waiting on.
+• The result screen shows the winning hand as five sets and a pair and explains each point.
+• Scoring fix: a hand that can be read more than one way now gets the higher score.
+• Rules fix: no Kang when the wall is empty.
+• Bots: Normal and Hard read the table (discards and exposed sets); Hard also plays defensively. No bot sees hidden tiles.
+• Nearby play: clearer messages, a Settings shortcut when Local Network is off, and joins that never get stuck.
+
+Please try: a game with Coach on Hints; Host/Join with two or more devices (see if anything stalls or disagrees between devices); turning Local Network off for the app and opening Host/Join; VoiceOver on the board.
+Nearby play needs the same app build on every device.
+```
+
 ## Worth testing in this build
 
-It is the first build carrying the 9 September changes, and two of them cannot
-be verified in the simulator:
+Two areas cannot be verified in the simulator and remain the gate for a
+public release:
 
 - Nearby multiplayer on real hardware — run `docs/device-test-checklist.md`.
 - VoiceOver on the board, including the adjustable hand element.
