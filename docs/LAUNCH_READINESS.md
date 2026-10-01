@@ -133,7 +133,7 @@ Measured results (release build, `MAHJONG_LONG_SIM`):
 | --- | --- |
 | 1,000 hands each, single-difficulty tables (first version) | all ended legally: Easy 744 wins / 256 draws, Normal 999 / 1, Hard 972 / 28 |
 | 300 hands each, final tuning | all ended legally: Easy 230 / 70, Normal 297 / 3, Hard 299 / 1 |
-| Mixed tables, final tuning (300 seeds, seats swapped) | Hard 224 vs Easy 59 · Normal 200 vs Easy 75 · Hard 169 vs Normal 130 |
+| Mixed tables, final tuning (300 hands per pairing: 150 seeds, both seatings) | Hard 224 vs Easy 59 · Normal 200 vs Easy 75 · Hard 169 vs Normal 130 |
 
 Fairness is enforced by a test, not a promise: `DifficultyTests` scrambles
 every opponent's concealed hand, other seats' concealed kangs, and the wall,
