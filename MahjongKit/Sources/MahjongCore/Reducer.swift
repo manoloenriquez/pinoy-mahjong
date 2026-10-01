@@ -56,7 +56,9 @@ public enum Reducer {
             if WinDetector.decompose(concealed: player.concealed, melds: player.melds, rules: rules) != nil {
                 actions.append(.declareWin)
             }
-            for tile in kangCandidates(for: player) {
+            // A kang needs a replacement tile; with the wall empty it would
+            // bank the set and then end the hand as a draw on the spot.
+            for tile in state.wall.isEmpty ? [] : kangCandidates(for: player) {
                 actions.append(.declareKang(tile))
             }
             var seen = Set<Tile>()
@@ -102,7 +104,7 @@ public enum Reducer {
         }
 
         let matching = player.concealed.count { $0 == discard }
-        if matching >= 3 {
+        if matching >= 3, !state.wall.isEmpty {
             claims.append(.kang)
         }
         if matching >= 2 {
@@ -188,12 +190,13 @@ public enum Reducer {
 
         case .declareWin:
             let player = state[seat]
-            guard let decomposition = WinDetector.decompose(concealed: player.concealed, melds: player.melds, rules: rules) else {
-                return .rejected(reason: "Hand is not a winning hand")
-            }
             let winType: WinType = state.lastTileFromWall ? .bunot : .todas
             let context = AmbitionContext(winType: winType, flowerCount: player.flowerCount)
-            let score = Scoring.score(decomposition: decomposition, context: context, rules: rules)
+            guard let (decomposition, score) = Scoring.best(
+                concealed: player.concealed, melds: player.melds, context: context, rules: rules
+            ) else {
+                return .rejected(reason: "Hand is not a winning hand")
+            }
             state.phase = .finished(.won(by: seat, score: score, decomposition: decomposition))
             events.append(.won(by: seat, score: score))
             return .applied(state, events: events)
@@ -220,6 +223,9 @@ public enum Reducer {
     }
 
     private static func applyDeclareKang(_ tile: Tile, seat: Seat, state: GameState, rules: RuleSet) -> StepResult {
+        guard !state.wall.isEmpty else {
+            return .rejected(reason: "No kang with an empty wall — there is no replacement tile")
+        }
         var state = state
         var events: [GameEvent] = []
         let concealedCopies = state[seat].concealed.count { $0 == tile }
@@ -339,15 +345,12 @@ public enum Reducer {
         state[by].concealed.remove(at: proposedIndex)
         state[winner].concealed.append(tile)
         let player = state[winner]
-        guard let decomposition = WinDetector.decompose(
-            concealed: player.concealed,
-            melds: player.melds,
-            rules: rules
+        let context = AmbitionContext(winType: .robbedKang, flowerCount: player.flowerCount)
+        guard let (decomposition, score) = Scoring.best(
+            concealed: player.concealed, melds: player.melds, context: context, rules: rules
         ) else {
             return .rejected(reason: "Robbed-kang win no longer valid")
         }
-        let context = AmbitionContext(winType: .robbedKang, flowerCount: player.flowerCount)
-        let score = Scoring.score(decomposition: decomposition, context: context, rules: rules)
         state.turn = winner
         state.lastTileFromWall = false
         state.phase = .finished(.won(by: winner, score: score, decomposition: decomposition))
@@ -406,12 +409,13 @@ public enum Reducer {
             let seat = winner.seat
             state[seat].concealed.append(discard)
             let player = state[seat]
-            guard let decomposition = WinDetector.decompose(concealed: player.concealed, melds: player.melds, rules: rules) else {
+            let context = AmbitionContext(winType: .todas, flowerCount: player.flowerCount)
+            guard let (decomposition, score) = Scoring.best(
+                concealed: player.concealed, melds: player.melds, context: context, rules: rules
+            ) else {
                 // Unreachable: legality was checked at respond time.
                 return .rejected(reason: "Win claim no longer valid")
             }
-            let context = AmbitionContext(winType: .todas, flowerCount: player.flowerCount)
-            let score = Scoring.score(decomposition: decomposition, context: context, rules: rules)
             state.turn = seat
             state.phase = .finished(.won(by: seat, score: score, decomposition: decomposition))
             events.append(.won(by: seat, score: score))

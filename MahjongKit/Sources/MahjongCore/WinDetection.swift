@@ -57,6 +57,78 @@ public enum WinDetector {
         return nil
     }
 
+    /// Every distinct way to read the hand as 5 sets + 1 pair, in the same
+    /// deterministic order the search uses (pair candidates in sorted order,
+    /// pungs before chows), so `allDecompositions(...).first` always equals
+    /// `decompose(...)`. Scoring picks the best of these: one hand can be
+    /// worth different markers depending on the reading (1-1-1 2-2-2 3-3-3
+    /// is three pungs OR three 1-2-3 chows).
+    public static func allDecompositions(concealed: [Tile], melds: [Meld], rules: RuleSet = .standard) -> [WinDecomposition] {
+        precondition(!rules.jokerEnabled, "Joker/wild tiles are out of scope for v1")
+
+        guard !concealed.contains(where: \.isBonus) else { return [] }
+        guard melds.count <= 5 else { return [] }
+
+        let kangCount = melds.count { $0.kind == .kang }
+        let totalTiles = concealed.count + melds.reduce(0) { $0 + $1.tiles.count }
+        guard totalTiles == 17 + kangCount else { return [] }
+
+        let neededSets = 5 - melds.count
+        guard concealed.count == neededSets * 3 + 2 else { return [] }
+
+        let sorted = concealed.sorted()
+        var results: [WinDecomposition] = []
+        var index = 0
+        while index < sorted.count {
+            let candidate = sorted[index]
+            let copies = sorted[index...].prefix(while: { $0 == candidate }).count
+            if copies >= 2 {
+                var rest = sorted
+                rest.removeSubrange(index..<(index + 2))
+                for sets in allSetLists(rest) {
+                    let decomposition = WinDecomposition(pair: [candidate, candidate], sets: melds + sets)
+                    if !results.contains(decomposition) {
+                        results.append(decomposition)
+                    }
+                }
+            }
+            index += copies
+        }
+        return results
+    }
+
+    /// All set lists covering `tiles` exactly. Same peel order as `formSets`.
+    private static func allSetLists(_ tiles: [Tile]) -> [[Meld]] {
+        guard let first = tiles.first else { return [[]] }
+        var results: [[Meld]] = []
+
+        let copies = tiles.prefix(while: { $0 == first }).count
+        if copies >= 3 {
+            var rest = tiles
+            rest.removeSubrange(0..<3)
+            let pung = Meld(kind: .pung, tiles: [first, first, first], isExposed: false)
+            for sets in allSetLists(rest) {
+                results.append([pung] + sets)
+            }
+        }
+
+        if case .suited(let suit, let rank) = first, rank <= 7 {
+            let second = Tile.suited(suit, rank + 1)
+            let third = Tile.suited(suit, rank + 2)
+            if let i2 = tiles.firstIndex(of: second), let i3 = tiles.firstIndex(of: third) {
+                var rest = tiles
+                rest.remove(at: i3)
+                rest.remove(at: i2)
+                rest.removeFirst()
+                let chow = Meld(kind: .chow, tiles: [first, second, third], isExposed: false)
+                for sets in allSetLists(rest) {
+                    results.append([chow] + sets)
+                }
+            }
+        }
+        return results
+    }
+
     /// Peels the smallest remaining tile into a pung (preferred) or the chow
     /// it starts, recursing on the remainder. Input must be sorted.
     private static func formSets(_ tiles: [Tile]) -> [Meld]? {

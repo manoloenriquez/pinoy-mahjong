@@ -8,8 +8,15 @@ public enum MessageCodec {
     /// Bumped on any wire-incompatible change. `hello` carries it; the host
     /// refuses joiners with a different version (mixed app versions would
     /// desync silently otherwise — the checksum is deterministic only within
-    /// one version).
-    public static let protocolVersion = 2
+    /// one version). v3 (Oct 2026): kang is illegal on an empty wall and
+    /// wins score their best decomposition — v2 peers would desync.
+    public static let protocolVersion = 3
+
+    /// The host's gate for a joiner's `hello`. Exact match only: any engine
+    /// rule change alters replay, so there is no "compatible older" version.
+    public static func isCompatible(peerVersion: Int) -> Bool {
+        peerVersion == protocolVersion
+    }
 
     public static func encode(_ message: NetMessage) throws -> Data {
         try JSONEncoder().encode(message)

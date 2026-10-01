@@ -11,6 +11,16 @@ struct CodecTests {
         #expect(decoded == message)
     }
 
+    @Test("Protocol v3 gate: refuses the pre-launch v2 build and any other version")
+    func versionGate() {
+        // Literal values on purpose: a dynamic comparison would never catch a
+        // forgotten bump after an engine rule change.
+        #expect(MessageCodec.protocolVersion == 3)
+        #expect(MessageCodec.isCompatible(peerVersion: 3))
+        #expect(!MessageCodec.isCompatible(peerVersion: 2))
+        #expect(!MessageCodec.isCompatible(peerVersion: 4))
+    }
+
     @Test("Lobby messages round-trip")
     func lobby() throws {
         try roundTrip(.hello(displayName: "Manolo", protocolVersion: MessageCodec.protocolVersion))
