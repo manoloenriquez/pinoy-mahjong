@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import MahjongCore
 import MahjongNet
 
@@ -26,7 +27,9 @@ struct LobbyView: View {
                     .font(.system(size: 26, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
 
-                if lobby.mode == .host {
+                if lobby.discoveryFailed {
+                    discoveryFailedContent
+                } else if lobby.mode == .host {
                     hostContent
                 } else {
                     joinContent
@@ -46,6 +49,40 @@ struct LobbyView: View {
             }
             .padding(.vertical, 16)
         }
+    }
+
+    // MARK: - Local Network permission
+
+    /// Advertising/browsing never started — nearly always because Local
+    /// Network access is off for the app. Say so plainly and offer the fix.
+    private var discoveryFailedContent: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.largeTitle)
+                .foregroundStyle(gold)
+                .accessibilityHidden(true)
+            Text("Pinoy Mahjong can't look for nearby players.")
+                .font(.headline)
+                .foregroundStyle(.white)
+            Text("Turn on Local Network for Pinoy Mahjong in Settings, and make sure Wi-Fi or Bluetooth is on. No internet connection is needed.")
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white.opacity(0.75))
+                .frame(maxWidth: 460)
+            Button {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            } label: {
+                Text("Open Settings")
+                    .font(.subheadline.bold())
+                    .frame(width: 200)
+                    .padding(.vertical, 10)
+                    .background(gold, in: Capsule())
+                    .foregroundStyle(.black)
+            }
+        }
+        .padding(.vertical, 8)
     }
 
     // MARK: - Host
@@ -86,7 +123,7 @@ struct LobbyView: View {
                     .foregroundStyle(Color(red: 0.25, green: 0.15, blue: 0.02))
             }
 
-            Text("Friends on the same Wi-Fi can join. Bots fill any empty seats.")
+            Text("Friends nearby can tap Join on their device — no internet needed. Bots fill any empty seats.")
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.55))
         }
@@ -152,7 +189,7 @@ struct LobbyView: View {
                     Text("Looking for nearby tables…")
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.7))
-                    Text("Make sure the host has opened “Host a Table”.")
+                    Text("Ask the host to open “Host a Table” and stay within a few metres.")
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.5))
                 }
@@ -163,7 +200,7 @@ struct LobbyView: View {
                         Button {
                             lobby.join(hostID: host.id)
                         } label: {
-                            Label(host.name, systemImage: "wifi")
+                            Label("\(host.name)'s table", systemImage: "person.2.wave.2")
                                 .font(.subheadline.bold())
                                 .frame(width: 240)
                                 .padding(.vertical, 10)
@@ -174,11 +211,11 @@ struct LobbyView: View {
                 }
             }
 
-        case .connecting:
+        case .connecting(let hostID):
             VStack(spacing: 8) {
                 ProgressView()
                     .tint(.white)
-                Text("Connecting…")
+                Text("Joining \(lobby.hostName(hostID))'s table…")
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.7))
             }

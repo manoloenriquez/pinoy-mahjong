@@ -16,6 +16,13 @@ struct GameContainerView: View {
     @State private var scene = GameScene(size: CGSize(width: 852, height: 393))
     @State private var showsDiscardLog = false
     @State private var confirmHostQuit = false
+    @State private var showsHowToPlay = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Overlay entrances slide in, or simply fade under Reduce Motion.
+    private func slide(_ edge: Edge) -> AnyTransition {
+        reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -58,7 +65,15 @@ struct GameContainerView: View {
                     .allowsHitTesting(false)
 
                 overlayChrome(boardScale: boardScale, viewportHeight: proxy.size.height)
+
+                if showsHowToPlay {
+                    HowToPlayView { showsHowToPlay = false }
+                        .ignoresSafeArea()
+                        .transition(.opacity)
+                        .zIndex(20)
+                }
             }
+            .animation(.easeInOut(duration: 0.2), value: showsHowToPlay)
             .onChange(of: viewport) { _, viewport in
                 scene.updateViewport(
                     size: viewport.size,
@@ -154,6 +169,35 @@ struct GameContainerView: View {
                 .accessibilityLabel("Game speed")
                 .accessibilityValue(viewModel.speed.label)
 
+                // Help: the rules course, and the coach level (solo only —
+                // the coach sits out multiplayer). Never leaves the table.
+                Menu {
+                    Button {
+                        showsHowToPlay = true
+                    } label: {
+                        Label("How to Play", systemImage: "book")
+                    }
+                    if !viewModel.isMultiplayer {
+                        Picker("Coach", selection: Binding(
+                            get: { viewModel.coachMode },
+                            set: { viewModel.selectCoachMode($0) }
+                        )) {
+                            ForEach(CoachMode.allCases, id: \.self) { mode in
+                                Text("Coach: \(mode.label)").tag(mode)
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Help", systemImage: "questionmark.circle")
+                        .font(.footnote.bold())
+                        .labelStyle(.iconOnly)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(.black.opacity(0.35), in: Capsule())
+                        .foregroundStyle(.white)
+                }
+                .accessibilityLabel("Help and coach")
+
                 Spacer()
 
                 // Running session tally.
@@ -216,7 +260,7 @@ struct GameContainerView: View {
                     .background(.orange.opacity(0.92), in: Capsule())
                     .foregroundStyle(.black)
                     .padding(.top, 6)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(slide(.top))
             }
 
             if let notice = viewModel.claimLostNotice {
@@ -227,7 +271,7 @@ struct GameContainerView: View {
                     .background(.orange.opacity(0.92), in: Capsule())
                     .foregroundStyle(.black)
                     .padding(.top, 6)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(slide(.top))
             }
 
             Spacer()
@@ -242,10 +286,14 @@ struct GameContainerView: View {
             // overlays over the board for the same decision.
             if viewModel.coachEnabled, viewModel.claimPrompt == nil, let advice = viewModel.coachAdvice {
                 HStack {
-                    CoachView(advice: advice, tip: viewModel.coachTip) {
-                        viewModel.coachTipShown()
-                    }
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    CoachView(
+                        advice: advice,
+                        tip: viewModel.coachTip,
+                        showsPick: viewModel.coachShowsPick,
+                        onReveal: { viewModel.revealCoachPick() },
+                        onTipShown: { viewModel.coachTipShown() }
+                    )
+                    .transition(slide(.leading))
                     Spacer()
                 }
                 .padding(.leading, 16)
@@ -255,7 +303,7 @@ struct GameContainerView: View {
             if let prompt = viewModel.claimPrompt {
                 ClaimPromptView(prompt: prompt, viewModel: viewModel)
                     .padding(.bottom, 108 * boardScale)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(slide(.bottom))
             } else if viewModel.isHumanTurn {
                 humanActionBar(boardScale: boardScale)
             }
@@ -270,7 +318,7 @@ struct GameContainerView: View {
               .frame(height: min(250, max(150, viewportHeight * 0.46)))
               .padding(.trailing, 16)
               .padding(.top, 50)
-              .transition(.move(edge: .trailing).combined(with: .opacity))
+              .transition(slide(.trailing))
               .zIndex(10)
           }
         }

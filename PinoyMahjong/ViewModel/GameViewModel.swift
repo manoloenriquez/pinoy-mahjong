@@ -130,7 +130,13 @@ final class GameViewModel {
 
     /// Beginner mode: the coach recommends moves and drops one-time tips.
     /// UI preference (UserDefaults), display-only, default off.
-    private(set) var coachEnabled = UserDefaults.standard.bool(forKey: "coachEnabled")
+    private(set) var coachMode = CoachMode.load()
+    var coachEnabled: Bool { coachMode != .off }
+    /// Hints mode: the player tapped "Show me" for the current decision.
+    /// Reset whenever new advice lands.
+    private(set) var coachRevealed = false
+    /// Whether the coach's specific pick (tile ring, 🎓 mark, headline) shows.
+    var coachShowsPick: Bool { coachMode == .full || coachRevealed }
     /// Current recommendation for the human's pending decision.
     private(set) var coachAdvice: CoachAdvice?
     /// One-time beginner tip accompanying the advice, when one is due.
@@ -258,10 +264,7 @@ final class GameViewModel {
     private func buildControls(for difficulty: Difficulty) {
         var controls: [Seat: SeatControl] = [localSeat: .localHuman]
         for seat in Seat.allCases where seat != localSeat {
-            controls[seat] = .bot(BotPlayer(
-                aggressiveness: difficulty.botAggressiveness,
-                skill: difficulty.botSkill
-            ))
+            controls[seat] = .bot(difficulty.makeBot())
         }
         self.controls = controls
         SeatNames.configure(localSeat: localSeat, names: SeatNames.defaultNames(localSeat: localSeat))
@@ -269,21 +272,28 @@ final class GameViewModel {
 
     // MARK: - Derived UI state
 
+    /// Solo/host input lock: set the moment the local player commits a move,
+    /// cleared once the engine has applied it (or the attempt failed or was
+    /// cancelled). Without it a second tap that lands before the commit task
+    /// starts would still see the old phase and replace the first move.
+    private(set) var humanActionInFlight = false
+
     var isHumanTurn: Bool {
         // `awaitingCommit` locks a peer's input between sending a proposal
         // and the host's answer; it is always false on solo/host.
-        if case .readyToDiscard(let seat) = state?.phase { seat == localSeat && !awaitingCommit } else { false }
+        guard !humanActionInFlight else { return false }
+        if case .readyToDiscard(let seat) = state?.phase { return seat == localSeat && !awaitingCommit } else { return false }
     }
 
     var humanCanDeclareWin: Bool {
         // `!awaitingCommit` matches isHumanTurn: a peer's proposal in flight
         // locks all inputs, or a double-tap turns into a spurious resync.
-        guard let state, !awaitingCommit else { return false }
+        guard let state, !awaitingCommit, !humanActionInFlight else { return false }
         return Reducer.legalActions(in: state, for: localSeat, rules: rules).contains(.declareWin)
     }
 
     var humanKangOptions: [Tile] {
-        guard let state, !awaitingCommit else { return [] }
+        guard let state, !awaitingCommit, !humanActionInFlight else { return [] }
         return Reducer.legalActions(in: state, for: localSeat, rules: rules).compactMap {
             if case .declareKang(let tile) = $0 { tile } else { nil }
         }
@@ -469,10 +479,7 @@ final class GameViewModel {
                     remoteHumanSeats.insert(seat)
                 }
             case .bot(let name):
-                controls[seat] = .bot(BotPlayer(
-                    aggressiveness: difficulty.botAggressiveness,
-                    skill: difficulty.botSkill
-                ))
+                controls[seat] = .bot(difficulty.makeBot())
                 names[seat] = name
             }
         }
@@ -609,12 +616,9 @@ final class GameViewModel {
             applySnapshot(snapshot)
 
         case .seatDropped(let seat, let name):
-            controls[seat] = .bot(BotPlayer(
-                aggressiveness: sessionDifficulty.botAggressiveness,
-                skill: sessionDifficulty.botSkill
-            ))
+            controls[seat] = .bot(sessionDifficulty.makeBot())
             remoteHumanSeats.remove(seat)
-            showDisconnectNotice("\(name) disconnected — a bot takes over")
+            showDisconnectNotice("\(name) left — a bot plays their seat")
 
         case .gameEnded(let reason):
             multiplayerEnded = reason
@@ -633,7 +637,8 @@ final class GameViewModel {
             // All session members see each other; only losing the HOST ends
             // the game (fellow peers dropping is the host's problem).
             if peerID == hostPeerID {
-                multiplayerEnded = "The host disconnected."
+                // The host always sits East.
+                multiplayerEnded = "Lost connection to \(SeatNames.name(for: .east))'s table. Nearby play can't continue without the host."
             }
 
         case .host:
@@ -644,12 +649,9 @@ final class GameViewModel {
                 bufferedProposal = nil
             }
             let name = SeatNames.name(for: seat)
-            controls[seat] = .bot(BotPlayer(
-                aggressiveness: sessionDifficulty.botAggressiveness,
-                skill: sessionDifficulty.botSkill
-            ))
+            controls[seat] = .bot(sessionDifficulty.makeBot())
             transport?.broadcast(.seatDropped(seat: seat, name: name))
-            showDisconnectNotice("\(name) disconnected — a bot takes over")
+            showDisconnectNotice("\(name) left — a bot plays their seat")
             // If the loop is suspended waiting on that player, wake it — it
             // re-reads the controls and lets the bot act.
             if let waiter = remoteWaiter, waiter.seat == seat {
@@ -890,6 +892,7 @@ final class GameViewModel {
     private func cancelLoop() {
         loopTask?.cancel()
         loopTask = nil
+        humanActionInFlight = false
         claimContinuation?.resume(returning: .pass)
         claimContinuation = nil
         remoteWaiter?.continuation.resume(returning: nil)
@@ -921,12 +924,21 @@ final class GameViewModel {
         selectSpeed(speed.next)
     }
 
-    func toggleCoach() {
-        coachEnabled.toggle()
-        UserDefaults.standard.set(coachEnabled, forKey: "coachEnabled")
-        if !coachEnabled {
+    func selectCoachMode(_ mode: CoachMode) {
+        coachMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: CoachMode.storageKey)
+        if mode == .off {
             clearCoach()
+        } else if state != nil {
+            scheduleCoachAdvice()
         }
+    }
+
+    /// Hints mode: reveal the specific recommendation for this decision.
+    func revealCoachPick() {
+        guard coachMode == .hints, coachAdvice != nil else { return }
+        coachRevealed = true
+        syncRenderer()
     }
 
     private var coachTask: Task<Void, Never>?
@@ -935,6 +947,7 @@ final class GameViewModel {
         coachTask?.cancel()
         coachTask = nil
         coachAdvice = nil
+        coachRevealed = false
         coachTip = nil
         pendingTipKey = nil
     }
@@ -987,6 +1000,7 @@ final class GameViewModel {
             Coach.advise(state: state, seat: seat, rules: rules)
         }.value
         guard !Task.isCancelled, self.state == state else { return }
+        if advice != coachAdvice { coachRevealed = false }
         coachAdvice = advice
         if let tip = dueTip(for: state, advice: advice) {
             coachTip = tip.text
@@ -1109,10 +1123,16 @@ final class GameViewModel {
             proposeToHost(action)
             return
         }
+        humanActionInFlight = true
         loopTask?.cancel()
         loopTask = Task { [weak self] in
             guard let self else { return }
-            await self.applyAndAnimate(action)
+            let applied = await self.applyAndAnimate(action)
+            if !applied {
+                // Cancelled or rejected before committing: unlock, or the
+                // player could never act again.
+                self.humanActionInFlight = false
+            }
             await self.advance()
         }
     }
@@ -1316,6 +1336,8 @@ final class GameViewModel {
         }
         if Task.isCancelled { return false }
         state = new
+        // The engine has the move; any further input reads the new phase.
+        humanActionInFlight = false
         if case .host(let transport) = role {
             // Broadcast the moment the state commits — the pacing delay above
             // already ran, so peers replay at the host's rhythm.
@@ -1378,7 +1400,8 @@ final class GameViewModel {
 
     /// The hand tile the coach wants highlighted, when its advice names one.
     private var coachSuggestedTile: Tile? {
-        switch coachAdvice?.move {
+        guard coachShowsPick else { return nil }
+        return switch coachAdvice?.move {
         case .discard(let tile), .declareKang(let tile): tile
         default: nil
         }

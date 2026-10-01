@@ -7,28 +7,40 @@ struct WinSheetView: View {
     @State private var confirmHostQuit = false
 
     var body: some View {
-        VStack(spacing: 18) {
+        ScrollView {
+        VStack(spacing: 16) {
             switch outcome {
-            case .won(let seat, let score, _):
+            case .won(let seat, let score, let decomposition):
                 Text(seat == viewModel.localSeat ? "You win! 🎉" : "\(SeatNames.shortName(for: seat)) wins")
                     .font(.largeTitle.bold())
                     .lineLimit(1)
 
-                VStack(spacing: 8) {
-                    row("Win type", winTypeLabel(score.winType))
-                    ForEach(score.ambitions.filter { $0 != .bunot && $0 != .todas }, id: \.self) { ambition in
-                        row("Ambition", ambitionName(ambition))
+                // The winning hand itself: five sets and a pair. Opponents'
+                // hands stay face-down on the board, so this is where a
+                // learner sees WHY it won.
+                winningHand(decomposition)
+
+                VStack(spacing: 6) {
+                    ForEach(score.ambitions, id: \.self) { ambition in
+                        scoreRow(ambition, markers: viewModel.rules.ambitionMarkers[ambition] ?? 0)
                     }
                     Divider()
                     row("Markers", "\(score.markers)")
                         .font(.title3.bold())
                 }
                 .padding(.horizontal, 24)
+                .frame(maxWidth: 560)
 
             case .drawn:
                 Text("Draw")
                     .font(.largeTitle.bold())
-                Text("The wall ran out with no winner.")
+                Text("The wall ran out with no winner. Nobody scores.")
+                    .foregroundStyle(.secondary)
+            }
+
+            if let nextDealer {
+                Text(nextDealer)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
             }
 
@@ -90,8 +102,10 @@ struct WinSheetView: View {
             }
             .padding(.top, 6)
         }
-        .padding(.vertical, 28)
-        .presentationDetents([.medium])
+        .padding(.vertical, 24)
+        .frame(maxWidth: .infinity)
+        }
+        .presentationDetents([.large])
         // "Keep Playing" only dismisses the dialog; the result sheet stays up
         // until the host deals the next hand.
         .confirmationDialog(
@@ -106,6 +120,86 @@ struct WinSheetView: View {
         }
     }
 
+    /// "Dealer stays: Marlon deals again" / "The deal passes to Nena" —
+    /// straight from the engine's rotation policy, so it can't drift.
+    private var nextDealer: String? {
+        guard let state = viewModel.state else { return nil }
+        let next = HandRotation.next(after: outcome, dealer: state.dealer, dealPasses: 0)
+        if next.dealer == state.dealer {
+            let who = SeatNames.name(for: state.dealer)
+            return who == "You" ? "You keep the deal for the next hand." : "\(who) keeps the deal for the next hand."
+        }
+        let who = SeatNames.name(for: next.dealer)
+        return who == "You" ? "The deal passes to you." : "The deal passes to \(who)."
+    }
+
+    private func winningHand(_ decomposition: WinDecomposition) -> some View {
+        ViewThatFits(in: .horizontal) {
+            handRow(decomposition, width: 24)
+            handRow(decomposition, width: 19)
+            handRow(decomposition, width: 15)
+        }
+        .padding(.horizontal, 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Winning hand")
+    }
+
+    private func handRow(_ decomposition: WinDecomposition, width: CGFloat) -> some View {
+        HStack(alignment: .bottom, spacing: width * 0.4) {
+            ForEach(Array(decomposition.sets.enumerated()), id: \.offset) { _, meld in
+                VStack(spacing: 2) {
+                    TileGroupView(tiles: meld.tiles, label: setLabel(meld), width: width)
+                    Text(setCaption(meld))
+                        .font(.caption2)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+            }
+            VStack(spacing: 2) {
+                TileGroupView(tiles: decomposition.pair, label: "Pair of \(decomposition.pair.first?.displayName ?? "")", width: width)
+                Text("Pair")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .fixedSize()
+    }
+
+    private func setCaption(_ meld: Meld) -> String {
+        let kind = switch meld.kind {
+        case .chow: "Chow"
+        case .pung: "Pung"
+        case .kang: "Kang"
+        }
+        return meld.isExposed ? "\(kind)\nclaimed" : kind
+    }
+
+    private func setLabel(_ meld: Meld) -> String {
+        let kind = switch meld.kind {
+        case .chow: "Chow"
+        case .pung: "Pung"
+        case .kang: "Kang"
+        }
+        return "\(kind) of \(meld.displayName)\(meld.isExposed ? ", claimed" : ", concealed")"
+    }
+
+    private func scoreRow(_ ambition: Ambition, markers: Int) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(ambitionName(ambition))
+                Text(CoachPhrases.explanation(for: ambition))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text("+\(markers)")
+                .monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     private func row(_ label: String, _ value: String) -> some View {
         HStack {
             Text(label)
@@ -115,18 +209,10 @@ struct WinSheetView: View {
         }
     }
 
-    private func winTypeLabel(_ winType: WinType) -> String {
-        switch winType {
-        case .bunot: "Búnot (self-draw)"
-        case .todas: "Tódas (off a discard)"
-        case .robbedKang: "Robbed Kang (stolen upgrade)"
-        }
-    }
-
     private func ambitionName(_ ambition: Ambition) -> String {
         switch ambition {
-        case .bunot: "Búnot"
-        case .todas: "Tódas"
+        case .bunot: "Búnot (self-draw)"
+        case .todas: "Tódas (off a discard)"
         case .robbedKang: "Robbed Kang"
         case .allChow: "All Chow"
         case .allPung: "All Pung"

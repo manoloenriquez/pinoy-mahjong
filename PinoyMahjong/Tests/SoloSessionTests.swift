@@ -121,6 +121,53 @@ struct SoloSessionTests {
         }
     }
 
+    // MARK: - Input lock
+
+    @MainActor
+    @Suite("Human input lock")
+    struct InputLock {
+        @Test("A second discard tapped before the first commits is ignored")
+        func doubleDiscardIsOneDiscard() async throws {
+            SessionStore.clear()
+            defer { SessionStore.clear() }
+
+            let viewModel = GameViewModel()
+            let renderer = CountingRenderer()
+            viewModel.startNewGame(seed: eastDealerSeed())
+            viewModel.attachRenderer(renderer)
+            await waitUntil { viewModel.isHumanTurn }
+            #expect(viewModel.isHumanTurn)
+
+            let slots = viewModel.handSlots
+            try #require(slots.count == 17)
+            let first = slots[0]
+            let second = try #require(slots.first { $0.tile != first.tile })
+
+            viewModel.tileTapped(first)
+            viewModel.confirmDiscard()
+            // Same main-actor turn: the commit task has not run yet.
+            #expect(viewModel.humanActionInFlight)
+            #expect(!viewModel.isHumanTurn)
+            #expect(!viewModel.humanCanDeclareWin)
+            viewModel.tileTapped(second)   // ignored: not the human's turn now
+            viewModel.confirmDiscard()     // ignored: nothing selected
+
+            await waitUntil {
+                if case .readyToDiscard(.east) = viewModel.state?.phase { return false }
+                return true
+            }
+            let east = try #require(viewModel.state?[.east])
+            #expect(east.concealed.count == 16, "exactly one tile left the hand")
+            let discarded = east.discards.last ?? {
+                if case .awaitingClaims(let tile, .east, _) = viewModel.state?.phase { return tile }
+                return nil
+            }()
+            #expect(discarded == nil || discarded == first.tile)
+            #expect(!viewModel.humanActionInFlight)
+            viewModel.quitToMenu()
+        }
+    }
+
     // MARK: - Save / resume contract
 
     /// FR-SAVE-01..04, NFR-05/06: the file round-trips exactly, a resume

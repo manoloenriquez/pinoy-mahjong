@@ -12,6 +12,29 @@ enum TileArt {
     static let designSize = CGSize(width: 60, height: 80)
 
     private static var cache: [String: SKTexture] = [:]
+    private static var imageCache: [String: UIImage] = [:]
+
+    /// The same face as a UIImage, for SwiftUI surfaces (result sheet, How
+    /// to Play). Shares the asset-catalog override and the drawing code.
+    static func image(for tile: Tile) -> UIImage {
+        let name = tile.isBonus ? "tile_flower" : "tile_\(tile.notation)"
+        if let cached = imageCache[name] { return cached }
+        let image: UIImage
+        if let asset = UIImage(named: name) {
+            image = asset
+        } else {
+            image = UIGraphicsImageRenderer(size: designSize).image { context in
+                if tile.isBonus {
+                    drawBlank(in: context.cgContext)
+                    drawGlyph("花", color: .systemRed, rect: CGRect(x: 8, y: 16, width: 44, height: 48), in: context.cgContext)
+                } else {
+                    drawFace(tile, in: context.cgContext)
+                }
+            }
+        }
+        imageCache[name] = image
+        return image
+    }
 
     static func face(for tile: Tile) -> SKTexture {
         texture(named: "tile_\(tile.notation)") { context in

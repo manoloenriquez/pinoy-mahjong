@@ -8,8 +8,9 @@ struct ClaimPromptView: View {
     let prompt: GameViewModel.ClaimPrompt
     let viewModel: GameViewModel
 
+    /// The coach's pick, shown only in Full mode or after "Show me".
     private var recommended: CoachAdvice.Move? {
-        viewModel.coachEnabled ? viewModel.coachAdvice?.move : nil
+        viewModel.coachEnabled && viewModel.coachShowsPick ? viewModel.coachAdvice?.move : nil
     }
 
     private var recommendation: CoachAdvice? {
@@ -31,7 +32,15 @@ struct ClaimPromptView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: "graduationcap.fill")
                         .accessibilityHidden(true)
-                    Text(CoachPhrases.reason(for: recommendation))
+                    Text(viewModel.coachShowsPick
+                         ? CoachPhrases.reason(for: recommendation)
+                         : CoachPhrases.principle(for: recommendation))
+                    if !viewModel.coachShowsPick {
+                        Button("Show me") { viewModel.revealCoachPick() }
+                            .font(.caption.bold())
+                            .foregroundStyle(Color(red: 0.45, green: 0.95, blue: 0.9))
+                            .accessibilityHint("Reveals the coach's recommended move")
+                    }
                 }
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.82))

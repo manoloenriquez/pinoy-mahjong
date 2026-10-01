@@ -33,6 +33,10 @@ final class MultipeerTransport: NSObject, GameTransport {
     /// Joiner-only: nearby hosts appearing/disappearing while browsing.
     var onFoundHost: ((String) -> Void)?
     var onLostHost: ((String) -> Void)?
+    /// Advertising or browsing could not start — almost always the Local
+    /// Network permission being off. Lobby-only concern, so it lives on the
+    /// concrete transport rather than the `GameTransport` protocol.
+    var onDiscoveryFailed: (() -> Void)?
 
     var localPeerID: String {
         myPeerID.displayName
@@ -198,6 +202,12 @@ extension MultipeerTransport: MCNearbyServiceAdvertiserDelegate {
             boxedHandler.value(true, self.session)
         }
     }
+
+    nonisolated func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didNotStartAdvertisingPeer error: Error) {
+        Task { @MainActor in
+            self.onDiscoveryFailed?()
+        }
+    }
 }
 
 // MARK: - MCNearbyServiceBrowserDelegate (joiner)
@@ -220,6 +230,12 @@ extension MultipeerTransport: MCNearbyServiceBrowserDelegate {
                 self.knownPeers[boxed.value.displayName] = nil
             }
             self.onLostHost?(boxed.value.displayName)
+        }
+    }
+
+    nonisolated func browser(_ browser: MCNearbyServiceBrowser, didNotStartBrowsingForPeers error: Error) {
+        Task { @MainActor in
+            self.onDiscoveryFailed?()
         }
     }
 }

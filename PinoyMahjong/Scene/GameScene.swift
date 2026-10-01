@@ -628,7 +628,6 @@ final class GameScene: SKScene {
     private func showActionLabel(_ text: String, near seat: Seat, tile: Tile? = nil) {
         actionLabel?.removeFromParent()
 
-        let f = frame(for: seat)
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let label = SKLabelNode(text: text)
         label.fontName = "AvenirNext-DemiBold"
@@ -679,7 +678,22 @@ final class GameScene: SKScene {
         ]))
     }
 
+    /// Reduce Motion: looping pulses become a steady highlight and the win
+    /// burst is skipped. Read live so a Settings change applies next render.
+    private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
+
+    /// Runs a looping attention pulse, or — under Reduce Motion — applies its
+    /// steady end state instead so the highlight is still visible.
+    private func pulse(_ node: SKNode, _ action: SKAction, still: (SKNode) -> Void) {
+        if reduceMotion {
+            still(node)
+        } else {
+            node.run(.repeatForever(action))
+        }
+    }
+
     private func celebrateWin(at seat: Seat, state: GameState) {
+        guard !reduceMotion else { return }
         let f = frame(for: seat)
         // Pulse the winner's hand and shower simple sparkles.
         let pulse = SKAction.sequence([.scale(to: 1.08, duration: 0.18), .scale(to: 1.0, duration: 0.18)])
@@ -758,10 +772,10 @@ final class GameScene: SKScene {
                     ring.glowWidth = 2
                     ring.fillColor = .clear
                     ring.zPosition = 2
-                    ring.run(.repeatForever(.sequence([
+                    pulse(ring, .sequence([
                         .fadeAlpha(to: 0.45, duration: 0.55),
                         .fadeAlpha(to: 1.0, duration: 0.55),
-                    ])))
+                    ])) { _ in }
                     sprite.addChild(ring)
                 }
                 layer.addChild(sprite)
@@ -913,10 +927,13 @@ final class GameScene: SKScene {
             }
             if placement.tile == robTile {
                 sprite.zPosition = 2
-                sprite.run(.repeatForever(.sequence([
+                pulse(sprite, .sequence([
                     .colorize(with: SKColor(red: 1, green: 0.85, blue: 0.3, alpha: 1), colorBlendFactor: 0.55, duration: 0.4),
                     .colorize(withColorBlendFactor: 0, duration: 0.4),
-                ])))
+                ])) { node in
+                    (node as? SKSpriteNode)?.color = SKColor(red: 1, green: 0.85, blue: 0.3, alpha: 1)
+                    (node as? SKSpriteNode)?.colorBlendFactor = 0.4
+                }
             }
             layer.addChild(sprite)
         }
@@ -974,10 +991,13 @@ final class GameScene: SKScene {
             let sprite = tileSprite(discard, size: riverTileSize)
             sprite.position = riverSlot(for: seat, index: state[seat].discards.count)
             sprite.zRotation = f.rotation
-            sprite.run(.repeatForever(.sequence([
+            pulse(sprite, .sequence([
                 .colorize(with: .yellow, colorBlendFactor: 0.35, duration: 0.4),
                 .colorize(withColorBlendFactor: 0, duration: 0.4),
-            ])))
+            ])) { node in
+                (node as? SKSpriteNode)?.color = .yellow
+                (node as? SKSpriteNode)?.colorBlendFactor = 0.3
+            }
             layer.addChild(sprite)
         }
     }
@@ -1054,10 +1074,12 @@ final class GameScene: SKScene {
                 ring.strokeColor = SKColor(red: 1, green: 0.85, blue: 0.3, alpha: 0.9)
                 ring.lineWidth = 2.5
                 ring.position = CGPoint(x: f.badgePosition.x, y: f.badgePosition.y + 5 * bs)
-                ring.run(.repeatForever(.sequence([
+                pulse(ring, .sequence([
                     .scale(to: 1.2, duration: 0.5),
                     .scale(to: 1.0, duration: 0.5),
-                ])))
+                ])) { node in
+                    (node as? SKShapeNode)?.lineWidth = 3.5
+                }
                 infoLayer.addChild(ring)
             }
         }

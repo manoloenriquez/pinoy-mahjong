@@ -116,14 +116,75 @@ enum CoachPhrases {
                 parts.append("Taking it wouldn't bring you any closer to winning.")
             case .kangBanksSet:
                 parts.append("Four of a kind banks a whole set and draws you a fresh tile.")
+            case .waitingOn(let tiles, let unseen):
+                parts.append("You'll be one tile from winning: you need \(list(tiles)) (\(unseen) still unseen).")
+            case .keepsMostChances(let count):
+                parts.append("Of your equally good discards, this keeps the most tiles that help (\(count) unseen).")
             }
         }
         return parts.joined(separator: " ")
     }
 
+    /// "3 Balls", "3 Balls or 6 Balls", "1, 4 or 7 Sticks".
+    static func list(_ tiles: [Tile]) -> String {
+        let names = tiles.map(\.displayName)
+        switch names.count {
+        case 0: return ""
+        case 1: return names[0]
+        default: return names.dropLast().joined(separator: ", ") + " or " + names.last!
+        }
+    }
+
+    /// Hints mode: the principle behind the advice without naming the tile,
+    /// so the player practises finding it. "Show me" reveals the full advice.
+    static func principle(for advice: CoachAdvice) -> String {
+        switch advice.move {
+        case .declareWin:
+            return "Your hand is complete — 5 sets and a pair. Look for the Win button!"
+        case .declareKang:
+            return "You hold four of a kind. Declaring a Kang banks the set and draws a fresh tile."
+        case .claim(.win):
+            return "That tile completes your hand. Claim it!"
+        case .claim(.pung), .claim(.kang), .claim(.chow):
+            return "Claiming this tile finishes a set and brings you closer to winning."
+        case .pass:
+            return "Claiming this tile wouldn't bring you any closer to winning, so you can let it go."
+        case .discard:
+            for fact in advice.rationale {
+                switch fact {
+                case .waitingOn:
+                    return "One discard leaves you a single tile from winning. Which tile doesn't belong to any set or your pair?"
+                case .isolatedTile:
+                    return "Look for a tile with no neighbours in its suit — nothing nearby can join it into a set."
+                case .terminalTile:
+                    return "Edge tiles (1s and 9s) fit fewer runs than middle tiles; they're usually the first to go."
+                case .keepsMostChances:
+                    return "Several discards are equally close. Keep the shape that more unseen tiles can improve."
+                default:
+                    continue
+                }
+            }
+            return "Keep tiles that are part of sets, pairs or near-runs; let go of the one helping least."
+        }
+    }
+
+    /// One-line explanations for the result sheet.
+    static func explanation(for ambition: Ambition) -> String {
+        switch ambition {
+        case .bunot: "Self-drawn win — the last tile came from the wall."
+        case .todas: "Won on another player's discard."
+        case .robbedKang: "Won by taking the tile another player was adding to a Kang."
+        case .allChow: "Every set is a run."
+        case .allPung: "Every set is a triple (or four of a kind)."
+        case .allUp: "No set was made by claiming a discard."
+        case .escalera: "1-2-3, 4-5-6 and 7-8-9 runs all in one suit."
+        case .noFlower: "Won without collecting a single flower."
+        }
+    }
+
     // One-time beginner tips, keyed so each shows exactly once (UserDefaults).
     static let tips: [String: String] = [
-        "goal": "Goal: build 5 sets (runs or triples) plus a pair — 17 tiles wins.",
+        "goal": "Goal: build 5 sets (runs or triples) plus a pair — 17 tiles wins. Open How to Play from the menu any time.",
         "claims": "You can claim another player's discard to finish a set. Chow works only on the player to your left.",
         "kang": "Four of a kind is a Kang — it banks a set and you draw a replacement tile.",
         "kangrob": "Someone is upgrading a Pung to a Kang. If that fourth tile completes your hand, you can rob it — and win.",
