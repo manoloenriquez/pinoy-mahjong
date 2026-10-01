@@ -55,6 +55,24 @@ struct CoachTests {
         #expect(advice.rationale.contains(.terminalTile))
     }
 
+    @Test("A discard that leaves one tile to win names the winning tiles")
+    func advisesWaits() throws {
+        var state = GameState.newGame(seed: 1, rules: rules)
+        let dealer = state.dealer
+        // Four sets + 7C pair + 4D 5D (waits 3D/6D) + stray 9B to throw.
+        state[dealer].concealed = Tile.tiles("1D 2D 3D 1B 2B 3B 4B 5B 6B 1C 2C 3C 7C 7C 4D 5D 9B")
+        let advice = try #require(Coach.advise(state: state, seat: dealer, rules: rules))
+        #expect(advice.move == .discard(Tile.tiles("9B")[0]))
+        let waits = advice.rationale.compactMap { fact -> [Tile]? in
+            if case .waitingOn(let tiles, _) = fact { tiles } else { nil }
+        }.first
+        #expect(waits == Tile.tiles("3D 6D"))
+        if case .waitingOn(_, let unseen)? = advice.rationale.first(where: { if case .waitingOn = $0 { true } else { false } }) {
+            // Own 3D is visible to us; at most 3 + 4 copies remain unseen.
+            #expect(unseen <= 7 && unseen > 0)
+        }
+    }
+
     @Test("Claim advice: take a pung that helps, pass a chow that doesn't")
     func claimAdvice() throws {
         // Fixture mid-claim-window, mirroring ClaimPriorityTests' shape.

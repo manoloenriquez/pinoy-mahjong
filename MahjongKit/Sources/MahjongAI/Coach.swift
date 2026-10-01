@@ -28,6 +28,13 @@ public struct CoachAdvice: Sendable, Equatable {
         case claimDoesNotHelp(Int)
         /// A kang banks a whole set and draws a replacement tile.
         case kangBanksSet
+        /// After the move the hand is one tile from winning: these tiles
+        /// complete it, and this many copies are still unseen (in the wall or
+        /// other hands) from this player's point of view.
+        case waitingOn([Tile], unseen: Int)
+        /// Of the equally close discards, this one keeps the most unseen
+        /// tiles that would improve the hand (tile efficiency).
+        case keepsMostChances(Int)
     }
 
     public var move: Move
@@ -65,7 +72,7 @@ public enum Coach {
 
         switch state.phase {
         case .readyToDiscard:
-            return turnAdvice(from: actions, state: state, seat: seat)
+            return turnAdvice(from: actions, state: state, seat: seat, rules: rules)
         case .awaitingClaims, .awaitingKangRob:
             return claimAdvice(from: actions, state: state, seat: seat)
         case .readyToDraw, .finished:
@@ -75,7 +82,7 @@ public enum Coach {
 
     // MARK: - Own turn
 
-    private static func turnAdvice(from actions: [Action], state: GameState, seat: Seat) -> CoachAdvice? {
+    private static func turnAdvice(from actions: [Action], state: GameState, seat: Seat, rules: RuleSet) -> CoachAdvice? {
         if actions.contains(.declareWin) {
             return CoachAdvice(move: .declareWin, rationale: [.winningHand])
         }
@@ -115,7 +122,28 @@ public enum Coach {
             }
         }
 
-        let choice = discards.min { discardScore($0, player: player) < discardScore($1, player: player) }
+        // Baseline ranking, then — like a Normal bot — the most flexible of
+        // the equally close discards. Public information only (VisibleTiles).
+        let ranked = discards.sorted { discardScore($0, player: player) < discardScore($1, player: player) }
+        let visible = VisibleTiles(state: state, seat: seat)
+        let closest = ranked.filter { distanceAfterDiscarding($0, from: player.concealed, melds: player.melds) == bestNow }
+        func remainder(after tile: Tile) -> [Tile] {
+            var rest = player.concealed
+            if let index = rest.firstIndex(of: tile) { rest.remove(at: index) }
+            return rest
+        }
+        var acceptance: [Tile: Int] = [:]
+        if closest.count > 1 {
+            for tile in closest {
+                acceptance[tile] = HandAnalysis.liveAcceptance(concealed: remainder(after: tile), melds: player.melds, visible: visible)
+            }
+        }
+        let choice = closest.enumerated().max { lhs, rhs in
+            let a = acceptance[lhs.element] ?? 0
+            let b = acceptance[rhs.element] ?? 0
+            // max() keeps the LAST of equals, so invert the offset order.
+            return a != b ? a < b : lhs.offset > rhs.offset
+        }?.element ?? ranked.first
         guard let choice else { return nil }
 
         var rationale: [Rationale] = []
@@ -127,7 +155,18 @@ public enum Coach {
                 rationale.append(.terminalTile)
             }
         }
-        rationale.append(.keepsBestDistance(distanceAfterDiscarding(choice, from: player.concealed, melds: player.melds)))
+        let after = remainder(after: choice)
+        let waits = HandAnalysis.winningTiles(concealed: after, melds: player.melds, rules: rules)
+        if !waits.isEmpty {
+            // Visible counts come from the current state, where the chosen
+            // tile is still in hand — it stays counted once it hits the river.
+            rationale.append(.waitingOn(waits, unseen: waits.reduce(0) { $0 + visible.unseen($1) }))
+        } else {
+            if let chances = acceptance[choice], Set(acceptance.values).count > 1 {
+                rationale.append(.keepsMostChances(chances))
+            }
+            rationale.append(.keepsBestDistance(distanceAfterDiscarding(choice, from: player.concealed, melds: player.melds)))
+        }
         return CoachAdvice(move: .discard(choice), rationale: rationale)
     }
 

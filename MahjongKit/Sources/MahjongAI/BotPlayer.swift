@@ -22,9 +22,20 @@ public struct BotPlayer: PlayerController, Sendable {
     /// and seeded games remain deterministic.
     public var skill: Double
 
-    public init(aggressiveness: Double = 0.5, skill: Double = 1.0) {
+    /// Tile efficiency: among equally close discards, keep the hand that
+    /// accepts the most unseen tiles (reads discards and exposed melds only —
+    /// see `VisibleTiles`). Off by default: the pre-launch baseline.
+    public var tracksVisibleTiles: Bool
+
+    /// Defense: when an opponent shows enough exposed sets to be close and
+    /// this hand is still far, throw the safest tile it can afford.
+    public var defends: Bool
+
+    public init(aggressiveness: Double = 0.5, skill: Double = 1.0, tracksVisibleTiles: Bool = false, defends: Bool = false) {
         self.aggressiveness = min(max(aggressiveness, 0), 1)
         self.skill = min(max(skill, 0), 1)
+        self.tracksVisibleTiles = tracksVisibleTiles
+        self.defends = defends
     }
 
     /// Deterministic pseudo-roll: true when this decision should fumble.
@@ -95,12 +106,96 @@ public struct BotPlayer: PlayerController, Sendable {
             }
         }
 
-        let ranked = discards.sorted { lhs, rhs in
+        var ranked = discards.sorted { lhs, rhs in
             discardScore(lhs, player: player) < discardScore(rhs, player: player)
+        }
+        if tracksVisibleTiles || defends {
+            ranked = refined(ranked, bestNow: bestNow, state: state, seat: seat)
         }
         // A low-skill bot sometimes plays its second-best discard.
         let choice = (fumbles(state: state, seat: seat) && ranked.count > 1) ? ranked[1] : ranked.first
         return .discard(choice ?? player.concealed.sorted().first!)
+    }
+
+    /// Visible-information refinements over the baseline ranking. Pure: reads
+    /// only this seat's hand and public tiles.
+    private func refined(_ ranked: [Tile], bestNow: Int, state: GameState, seat: Seat) -> [Tile] {
+        let player = state[seat]
+        let visible = VisibleTiles(state: state, seat: seat)
+        var ranked = ranked
+
+        let best = ranked.filter { distanceAfterDiscarding($0, from: player.concealed, melds: player.melds) == bestNow }
+        guard best.count > 1 else { return ranked }
+        let acceptance = Dictionary(uniqueKeysWithValues: best.map { tile -> (Tile, Int) in
+            var rest = player.concealed
+            if let index = rest.firstIndex(of: tile) { rest.remove(at: index) }
+            return (tile, HandAnalysis.liveAcceptance(concealed: rest, melds: player.melds, visible: visible))
+        })
+
+        // Reorder only the best-distance group; the baseline order breaks
+        // ties, so the result stays deterministic.
+        var group = best
+        if tracksVisibleTiles {
+            group = best.enumerated().sorted { lhs, rhs in
+                let a = acceptance[lhs.element] ?? 0
+                let b = acceptance[rhs.element] ?? 0
+                return a != b ? a > b : lhs.offset < rhs.offset
+            }.map(\.element)
+        }
+
+        // Defense never gives up progress: markers-only scoring charges
+        // nothing for discarding into a win, so the only gain is denying a
+        // threat, and that is not worth slowing down. Among equally close
+        // discards that keep most of the hand's flexibility, throw the one
+        // least likely to complete a threatening opponent's hand.
+        if defends {
+            let threats = Self.threats(in: state, against: seat)
+            if !threats.isEmpty {
+                let top = acceptance.values.max() ?? 0
+                let flexible = group.filter { (acceptance[$0] ?? 0) * 4 >= top * 3 }
+                if let safest = flexible.enumerated().min(by: { lhs, rhs in
+                    let a = Self.danger(of: lhs.element, threats: threats, visible: visible, state: state)
+                    let b = Self.danger(of: rhs.element, threats: threats, visible: visible, state: state)
+                    return a != b ? a < b : lhs.offset < rhs.offset
+                })?.element {
+                    group = [safest] + group.filter { $0 != safest }
+                }
+            }
+        }
+        ranked = group + ranked.filter { !best.contains($0) }
+        return ranked
+    }
+
+    /// Opponents whose exposed sets suggest they are close to winning. Meld
+    /// counts are public (concealed kangs show as four backs).
+    static func threats(in state: GameState, against seat: Seat) -> [Seat] {
+        Seat.allCases.filter { other in
+            guard other != seat else { return false }
+            let melds = state[other].melds.count
+            return melds >= 3 || (melds >= 2 && state.wall.count <= 24)
+        }
+    }
+
+    /// Lower = safer to throw toward `threats`. Heuristic over public tiles:
+    /// middle tiles fit more waits than terminals; every unseen copy is a
+    /// possible pair/pung wait; a tile a threat already threw away is one it
+    /// was not keeping. (No furiten in this ruleset, so never fully safe.)
+    static func danger(of tile: Tile, threats: [Seat], visible: VisibleTiles, state: GameState) -> Int {
+        guard case .suited(_, let rank) = tile else { return 0 }
+        let rankBase = switch rank {
+        case 1, 9: 1
+        case 2, 8: 2
+        default: 3
+        }
+        var total = 0
+        for threat in threats {
+            var danger = rankBase + visible.unseen(tile)
+            if state[threat].discards.contains(tile) {
+                danger = max(0, danger - 3)
+            }
+            total += danger
+        }
+        return total
     }
 
     /// Lower = better to throw away. Primary: distance-to-win after the
