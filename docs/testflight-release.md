@@ -2,7 +2,13 @@
 
 Bundle identifier: `com.manoloenriquez.PinoyMahjong` · Team: `L8Y7B5Z7EQ`
 
-## Current state (1 October 2026)
+## Current state (25 December 2026)
+
+Build **1.0 (5)** went up through the `asc` workflow, for internal testers only.
+Its app code is the same as 1.0 (4), renewed because that build expires on
+30 December 2026. External testers are still on 1.0 (4).
+
+## Earlier state (1 October 2026)
 
 Build **1.0 (2)** was archived and uploaded from this machine with
 `xcodebuild -exportArchive -allowProvisioningUpdates` and `destination =
@@ -32,12 +38,37 @@ What still needs a person in App Store Connect after each upload:
    save it to `~/.appstoreconnect/private_keys/AuthKey_<KEYID>.p8` and note the
    key ID and issuer ID.
 
-## Per release
+## Per release: `asc` workflow
+
+Releases run through the [`asc`](https://github.com/rorkai/App-Store-Connect-CLI) CLI (`brew install asc`), defined in
+`.asc/workflow.json`. Run from the repo root.
+
+```bash
+asc workflow run check
+```
+
+`check` makes an unsigned Release archive: no Apple account, no upload.
+
+```bash
+asc workflow run testflight GROUP:"Internal" NOTES:"What changed"
+```
+
+`testflight` signs, uploads, waits for processing, then sets the notes and adds the build to that **internal** group
+(both optional). It never submits for review and refuses external groups. It uploads for real: agents ask the owner first.
+
+- Once per Mac: `asc auth login` with an App Manager team key, and Xcode signed in to the team (it does the signing).
+- Once per app: create the app record on the App Store Connect website.
+- It stops on uncommitted changes. `ALLOW_DIRTY:1` overrides that; agents need the owner's OK to use it.
+- The build number is set for the archive automatically (highest build in App Store Connect + 1). The version comes from `MARKETING_VERSION`.
+- If a run fails, fix the cause and add `--resume RUN_ID` (printed on failure). It won't upload the same build twice.
+  A fresh run makes a new build. After changing code, start fresh.
+
+## Per release: by hand
 
 ### 1. Bump the build number
 
 `CURRENT_PROJECT_VERSION` in `PinoyMahjong/project.yml` must be unique for a
-given `MARKETING_VERSION`. The last upload was `1.0 (2)`; the next must be 3 or
+given `MARKETING_VERSION`. The last upload was `1.0 (5)`; the next must be 6 or
 higher. (Before 1.0 (2) the generated Info.plist hardcoded build 1, so bumps
 were silently ignored — `project.yml` now maps both keys to build settings.
 Check `CFBundleVersion` in the archived app if in doubt.)

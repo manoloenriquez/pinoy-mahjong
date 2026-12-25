@@ -17,6 +17,7 @@ Swift 6 (strict concurrency), SwiftUI + SpriteKit app over two SPM library targe
 - Regenerate project after adding/removing app files: `cd PinoyMahjong && xcodegen generate`.
 - Build: `xcodebuild -project PinoyMahjong/PinoyMahjong.xcodeproj -scheme PinoyMahjong -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO` (simulator names change per Xcode; use `id=<UDID>` from `xcrun simctl list devices available` for `test`).
 - App tests: scheme `PinoyMahjong` (`test`). UI smoke test (plays two hands through the UI): scheme `PinoyMahjongUITests`.
+- TestFlight: `asc workflow run check` (unsigned archive, safe) · `asc workflow run testflight` (**uploads**; ask the owner first). Details: `docs/testflight-release.md`.
 - AI soak (opt-in): `cd MahjongKit && MAHJONG_LONG_SIM=1000 swift test -c release --filter longSimulation`.
 
 ## Rules
@@ -27,7 +28,7 @@ Swift 6 (strict concurrency), SwiftUI + SpriteKit app over two SPM library targe
 - Determinism is load-bearing: same seed + same action sequence must replay identically (save/resume depends on it). Don't introduce unseeded randomness into the engine or bots; app-level cosmetic randomness only.
 - Keep engine/AI free of UIKit/SwiftUI/SpriteKit imports.
 - Bots and the coach may read only public information through `MahjongAI.VisibleTiles` plus their own hand — never other concealed hands, other seats' concealed kangs, or the wall. `DifficultyTests` enforces this.
-- Version/build come from `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` in `project.yml`; bump the build before every upload.
+- Version/build come from `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` in `project.yml`; the `asc` workflow sets the build number itself, so bump it only for uploads by hand.
 - `RuleSet.standard` is the only shipped ruleset; rule values belong in `RuleSet` data, not engine code. Joker support is a guarded extension point (`jokerEnabled` must stay false in v1).
 - The winning shape is exactly 5 sets + 1 pair with `17 + kangCount` tiles — see the invariant comments in `WinDetection.swift` before touching hand-size logic.
 - Env: none (fully offline, no secrets, no backend).
