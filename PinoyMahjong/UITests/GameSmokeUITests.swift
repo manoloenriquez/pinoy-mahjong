@@ -14,6 +14,9 @@ final class GameSmokeUITests: XCTestCase {
 
     override func setUp() async throws {
         continueAfterFailure = true
+        // The app is landscape-only; an upright iPad would keep the window's
+        // coordinates in portrait and the tile taps below would miss.
+        XCUIDevice.shared.orientation = .landscapeLeft
         app = XCUIApplication()
         // Argument-domain defaults: apply to this launch only.
         app.launchArguments += ["-gameSpeed", "fast", "-coachMode", "hints"]
@@ -47,7 +50,8 @@ final class GameSmokeUITests: XCTestCase {
         shot("how-to-play-goal")
         button("Next: The tiles").tap()
         shot("how-to-play-tiles")
-        app.buttons["Scoring"].firstMatch.tap()
+        // The label gains ", read" once a previous run has opened the lesson.
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Scoring'")).firstMatch.tap()
         shot("how-to-play-scoring")
         button("Close How to Play").tap()
         XCTAssertTrue(button("New Game").waitForExistence(timeout: 5))
