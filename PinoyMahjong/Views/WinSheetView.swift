@@ -61,6 +61,15 @@ struct WinSheetView: View {
             .padding(.horizontal, 20)
             .background(.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
 
+            // The table closed while this sheet was up (the host usually
+            // ends the game from here), so there is no next hand to wait for.
+            if let reason = viewModel.multiplayerEnded {
+                Text("Game over. \(reason)")
+                    .font(.subheadline.bold())
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+
             HStack(spacing: 12) {
                 Button {
                     // The host's exit ends the table for everyone — confirm
@@ -76,7 +85,7 @@ struct WinSheetView: View {
                         .padding(.vertical, 12)
                         .background(.gray.opacity(0.25), in: Capsule())
                 }
-                if viewModel.isPeer {
+                if viewModel.isPeer, viewModel.multiplayerEnded == nil {
                     // Only the host deals the next hand; this sheet dismisses
                     // itself when the `.nextHand` message lands.
                     HStack(spacing: 8) {
@@ -87,7 +96,7 @@ struct WinSheetView: View {
                     }
                     .frame(width: 160)
                     .padding(.vertical, 12)
-                } else {
+                } else if !viewModel.isPeer {
                     Button {
                         viewModel.startNextHand()
                     } label: {

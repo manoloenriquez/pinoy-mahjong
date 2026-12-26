@@ -26,12 +26,19 @@ struct GameContainerView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            // Full-screen board: the scene resizes to the view and scales its
-            // elements with screen size (down on small phones, up on iPad).
-            // Must mirror GameScene.bs exactly so the chrome tracks the tiles.
-            let boardScale = min(min(proxy.size.width / 880, proxy.size.height / 400), 1.6)
+            // The board draws edge to edge, but `proxy.size` is only the
+            // safe area. Handing that to the scene made SpriteKit stretch
+            // the whole table to fill the rest of the screen.
+            let insets = proxy.safeAreaInsets
+            let fullSize = CGSize(
+                width: proxy.size.width + insets.leading + insets.trailing,
+                height: proxy.size.height + insets.top + insets.bottom
+            )
+            let layout = BoardLayout(size: fullSize, insets: UIEdgeInsets(
+                top: insets.top, left: insets.leading, bottom: insets.bottom, right: insets.trailing
+            ))
             let viewport = BoardViewport(
-                size: proxy.size,
+                size: fullSize,
                 top: proxy.safeAreaInsets.top,
                 left: proxy.safeAreaInsets.leading,
                 bottom: proxy.safeAreaInsets.bottom,
@@ -64,7 +71,7 @@ struct GameContainerView: View {
                 BoardAccessibilityOverlay(viewModel: viewModel)
                     .allowsHitTesting(false)
 
-                overlayChrome(boardScale: boardScale, viewportHeight: proxy.size.height)
+                overlayChrome(layout: layout, viewportHeight: proxy.size.height)
 
                 if showsHowToPlay {
                     HowToPlayView { showsHowToPlay = false }
@@ -122,7 +129,7 @@ struct GameContainerView: View {
         )
     }
 
-    private func overlayChrome(boardScale: CGFloat, viewportHeight: CGFloat) -> some View {
+    private func overlayChrome(layout: BoardLayout, viewportHeight: CGFloat) -> some View {
         ZStack(alignment: .topTrailing) {
           VStack {
             HStack {
@@ -159,7 +166,9 @@ struct GameContainerView: View {
                 Button {
                     viewModel.cycleSpeed()
                 } label: {
+                    // Icon only: the scores beside it need the room.
                     Label(viewModel.speed.label, systemImage: viewModel.speed.icon)
+                        .labelStyle(.iconOnly)
                         .font(.footnote.bold())
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
@@ -203,9 +212,17 @@ struct GameContainerView: View {
                 // Running session tally.
                 HStack(spacing: 10) {
                     ForEach(Seat.allCases, id: \.self) { seat in
-                        Text("\(SeatNames.shortName(for: seat)) \(viewModel.markers[seat.rawValue])")
-                            .font(.caption2.bold().monospacedDigit())
-                            .lineLimit(1)
+                        // A long name may shorten; the score never does.
+                        HStack(spacing: 3) {
+                            Text(SeatNames.name(for: seat))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Text("\(viewModel.markers[seat.rawValue])")
+                                .monospacedDigit()
+                                .fixedSize()
+                        }
+                        .font(.caption2.bold())
+                        .accessibilityElement(children: .combine)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -246,7 +263,10 @@ struct GameContainerView: View {
                         .foregroundStyle(.white.opacity(0.85))
                 } else {
                     // Keeps the tally centered when the turn chip is absent.
-                    Color.clear.frame(width: 70, height: 1)
+                    Text("Your turn")
+                        .font(.footnote.bold())
+                        .padding(.horizontal, 12)
+                        .hidden()
                 }
             }
             .padding(.horizontal, 16)
@@ -302,10 +322,10 @@ struct GameContainerView: View {
 
             if let prompt = viewModel.claimPrompt {
                 ClaimPromptView(prompt: prompt, viewModel: viewModel)
-                    .padding(.bottom, 108 * boardScale)
+                    .padding(.bottom, layout.actionBarBottomPadding)
                     .transition(slide(.bottom))
             } else if viewModel.isHumanTurn {
-                humanActionBar(boardScale: boardScale)
+                humanActionBar(layout: layout)
             }
           }
 
@@ -329,8 +349,9 @@ struct GameContainerView: View {
         .animation(.spring(duration: 0.25), value: viewModel.coachAdvice)
     }
 
-    private func humanActionBar(boardScale: CGFloat) -> some View {
+    private func humanActionBar(layout: BoardLayout) -> some View {
         HStack(spacing: 10) {
+            Spacer()
             if viewModel.humanCanDeclareWin {
                 Button {
                     viewModel.declareWin()
@@ -355,7 +376,6 @@ struct GameContainerView: View {
                         .foregroundStyle(.black)
                 }
             }
-            Spacer()
             Button {
                 viewModel.confirmDiscard()
             } label: {
@@ -372,11 +392,10 @@ struct GameContainerView: View {
             .disabled(viewModel.selectedTile == nil)
         }
         .padding(.leading, 20)
-        // Keep the Discard control left of both the bottom meld strip and the
-        // right seat's vertical strip. Those lanes can both be occupied late
-        // in a hand, so merely clearing one still produces a crowded pile.
-        .padding(.trailing, 156 * boardScale)
-        .padding(.bottom, 112 * boardScale)
+        // BoardLayout reserves this line: above the hand, below the right
+        // seat's river, left of the player's own exposed sets.
+        .padding(.trailing, layout.actionBarTrailingPadding)
+        .padding(.bottom, layout.actionBarBottomPadding)
     }
 
     /// A kang that promotes an existing exposed pung (you punged holding the
@@ -396,14 +415,14 @@ struct GameContainerView: View {
 
     private var outcomeBinding: Binding<OutcomeBox?> {
         Binding(
-            get: { viewModel.outcome.map { OutcomeBox(outcome: $0) } },
+            get: { viewModel.showsResultSheet ? viewModel.outcome.map { OutcomeBox(outcome: $0) } : nil },
             set: { _ in }
         )
     }
 
     private var multiplayerEndedBinding: Binding<Bool> {
         Binding(
-            get: { viewModel.multiplayerEnded != nil },
+            get: { viewModel.showsEndedAlert },
             set: { _ in }
         )
     }

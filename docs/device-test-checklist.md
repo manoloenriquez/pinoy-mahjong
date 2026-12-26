@@ -63,6 +63,16 @@ Devices: ____________________  Build: ________  Date: ________
 - [ ] A build older than 1.0 (2) and this build: the host refuses the joiner
       with the "Different app versions" message (protocol v2 vs v3).
 
+## Additions after build 1.0 (5)
+
+- [ ] While everyone waits on one slow player, screens stay on (no auto-lock)
+      in the lobby and at the table; after leaving, auto-lock works again.
+- [ ] The host taps **End Game** while peers are on the result sheet: each
+      peer's sheet stays up and says the game is over, with no Next Hand.
+- [ ] A joiner whose name is a long run of emoji can host and join.
+- [ ] Walk one device to the edge of range for a few seconds and back without
+      disconnecting: play continues within about ten seconds.
+
 ## Sanity
 
 - [ ] Airplane mode on a joiner mid-lobby: host's roster drops them.

@@ -109,11 +109,16 @@ struct BoardAccessibilityOverlay: View {
     private func opponentSummary(_ seat: Seat) -> String {
         guard let state = viewModel.state else { return "" }
         let player = state[seat]
+        let exposed = player.melds.count { $0.isExposed }
+        let concealed = player.melds.count - exposed
         var parts = [
-            "\(player.melds.count) exposed \(player.melds.count == 1 ? "set" : "sets")",
+            "\(exposed) exposed \(exposed == 1 ? "set" : "sets")",
             "\(player.flowerCount) \(player.flowerCount == 1 ? "flower" : "flowers")",
             "\(player.discards.count) \(player.discards.count == 1 ? "discard" : "discards")",
         ]
+        if concealed > 0 {
+            parts.append("\(concealed) concealed \(concealed == 1 ? "kang" : "kangs")")
+        }
         if let last = player.discards.last {
             parts.append("last discard \(last.displayName)")
         }

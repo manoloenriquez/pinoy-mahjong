@@ -11,6 +11,10 @@ enum TileArt {
     /// Base design size; nodes scale it down as needed.
     static let designSize = CGSize(width: 60, height: 80)
 
+    /// Kept clear at the top of every face for the corner index, which would
+    /// otherwise print over the art.
+    private static let indexStrip: CGFloat = 17
+
     private static var cache: [String: SKTexture] = [:]
     private static var imageCache: [String: UIImage] = [:]
 
@@ -107,13 +111,14 @@ enum TileArt {
     private static func drawBack(in context: CGContext) {
         let rect = CGRect(origin: .zero, size: designSize)
         let path = UIBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), cornerRadius: 8)
-        UIColor(red: 0.13, green: 0.35, blue: 0.32, alpha: 1).setFill()
+        UIColor(red: 0.16, green: 0.50, blue: 0.47, alpha: 1).setFill()
         path.fill()
-        UIColor(red: 0.10, green: 0.26, blue: 0.24, alpha: 1).setStroke()
-        path.lineWidth = 1.5
+        // Ivory rim: green-on-green backs vanished into the felt.
+        UIColor(red: 0.93, green: 0.90, blue: 0.82, alpha: 1).setStroke()
+        path.lineWidth = 4
         path.stroke()
         let inner = UIBezierPath(roundedRect: rect.insetBy(dx: 7, dy: 8), cornerRadius: 5)
-        UIColor(red: 0.18, green: 0.45, blue: 0.40, alpha: 1).setStroke()
+        UIColor(red: 0.30, green: 0.66, blue: 0.62, alpha: 1).setStroke()
         inner.lineWidth = 2
         inner.stroke()
     }
@@ -133,7 +138,7 @@ enum TileArt {
 
     /// Circle layouts per rank, mirroring real dot tiles.
     private static func drawDots(rank: Int) {
-        let area = CGRect(x: 8, y: 12, width: 44, height: 56)
+        let area = CGRect(x: 8, y: indexStrip, width: 44, height: 58)
         let layouts: [Int: [(CGFloat, CGFloat)]] = [
             1: [(0.5, 0.5)],
             2: [(0.5, 0.25), (0.5, 0.75)],
@@ -168,7 +173,7 @@ enum TileArt {
 
     /// Vertical stick layouts per rank.
     private static func drawBamboo(rank: Int) {
-        let area = CGRect(x: 10, y: 12, width: 40, height: 56)
+        let area = CGRect(x: 10, y: indexStrip + 1, width: 40, height: 58)
         let green = UIColor(red: 0.16, green: 0.48, blue: 0.25, alpha: 1)
         let red = UIColor(red: 0.7, green: 0.2, blue: 0.2, alpha: 1)
 
@@ -209,9 +214,9 @@ enum TileArt {
     private static func drawCharacters(rank: Int, in context: CGContext) {
         let numerals = ["一", "二", "三", "四", "五", "六", "七", "八", "九"]
         drawGlyph(numerals[rank - 1], color: UIColor(red: 0.1, green: 0.25, blue: 0.55, alpha: 1),
-                  rect: CGRect(x: 8, y: 6, width: 44, height: 34), in: context)
+                  rect: CGRect(x: 8, y: 18, width: 44, height: 29), in: context)
         drawGlyph("萬", color: UIColor(red: 0.72, green: 0.15, blue: 0.15, alpha: 1),
-                  rect: CGRect(x: 8, y: 40, width: 44, height: 34), in: context)
+                  rect: CGRect(x: 8, y: 46, width: 44, height: 30), in: context)
     }
 
     private static func drawGlyph(_ text: String, color: UIColor, rect: CGRect, in context: CGContext) {

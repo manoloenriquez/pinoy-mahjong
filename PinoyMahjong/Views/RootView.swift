@@ -1,11 +1,18 @@
 import SwiftUI
 import SpriteKit
+import UIKit
 import MahjongCore
 
 struct RootView: View {
     @State private var viewModel = GameViewModel()
     @State private var lobby: LobbyViewModel?
     @Environment(\.scenePhase) private var scenePhase
+
+    /// A locked phone is a backgrounded phone, and that leaves the table. Keep
+    /// the screen on while waiting for the others in a lobby or a nearby game.
+    private var keepsScreenAwake: Bool {
+        lobby != nil || (viewModel.isMultiplayer && viewModel.multiplayerEnded == nil)
+    }
 
     var body: some View {
         ZStack {
@@ -30,6 +37,9 @@ struct RootView: View {
                 // and the deal animation is the transition.
                 GameContainerView(viewModel: viewModel)
             }
+        }
+        .onChange(of: keepsScreenAwake, initial: true) { _, awake in
+            UIApplication.shared.isIdleTimerDisabled = awake
         }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)

@@ -114,6 +114,63 @@ struct LaunchRulesTests {
         #expect(decomposition.sets.allSatisfy { $0.kind == .chow })
     }
 
+    /// docs/GAME_RULES.md §5: choosing Pung on a tile that also wins keeps the
+    /// win available, at the price of an exposed set (no All Up).
+    @Test("Winning after a Pung that completed the hand scores as an exposed tódas")
+    func winAfterCompletingPung() throws {
+        func outcome(claiming claim: Claim) throws -> Score {
+            var state = GameState.newGame(seed: 7, rules: rules)
+            state[.south].concealed = Tile.tiles("5D 5D 1B 2B 3B 4B 5B 6B 7B 8B 9B 1C 2C 3C 9C 9C")
+            state[.south].flowerCount = 1
+            state.phase = .awaitingClaims(discard: Tile.tiles("5D")[0], by: .east, responses: [:])
+            state.turn = .east
+            for seat in [Seat.south, .west, .north] {
+                guard case .applied(let next, _) = Reducer.apply(
+                    .respond(seat: seat, seat == .south ? .claim(claim) : .pass), to: state, rules: rules
+                ) else { throw SetupError.rejected }
+                state = next
+            }
+            if claim == .pung {
+                #expect(Reducer.legalActions(in: state, for: .south, rules: rules).contains(.declareWin))
+                guard case .applied(let next, _) = Reducer.apply(.declareWin, to: state, rules: rules) else {
+                    throw SetupError.rejected
+                }
+                state = next
+            }
+            guard case .finished(.won(let winner, let score, _)) = state.phase else { throw SetupError.rejected }
+            #expect(winner == .south)
+            return score
+        }
+        let direct = try outcome(claiming: .win)
+        let viaPung = try outcome(claiming: .pung)
+        #expect(direct.winType == .todas)
+        #expect(viaPung.winType == .todas)
+        #expect(direct.ambitions.contains(.allUp))
+        #expect(!viaPung.ambitions.contains(.allUp))
+        #expect(direct.markers > viaPung.markers)
+    }
+
+    private enum SetupError: Error { case rejected }
+
+    @Test("Real games stay well formed; damaged states do not pass")
+    func wellFormed() {
+        for seed: UInt64 in 1...20 {
+            #expect(GameState.newGame(seed: seed, rules: rules).isWellFormed)
+        }
+        let good = GameState.newGame(seed: 1, rules: rules)
+        var badRank = good
+        badRank[.east].concealed[0] = .suited(.dots, 10)
+        #expect(!badRank.isWellFormed)
+        var shortMeld = good
+        shortMeld[.west].melds = [Meld(kind: .kang, tiles: Tile.tiles("1D 1D 1D"), isExposed: true)]
+        #expect(!shortMeld.isWellFormed)
+        var allAnswered = good
+        allAnswered.phase = .awaitingClaims(
+            discard: Tile.tiles("1D")[0], by: .east, responses: [.south: .pass, .west: .pass, .north: .pass]
+        )
+        #expect(!allAnswered.isWellFormed)
+    }
+
     @Test("Robbed kang stores the best reading in the outcome")
     func robbedKangPath() throws {
         var state = GameState.newGame(seed: 7, rules: rules)

@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import MahjongAI
 import MahjongCore
 import MahjongNet
 @testable import PinoyMahjong
@@ -208,6 +209,7 @@ struct MultiplayerLoopbackTests {
             ticks += 1
         }
         #expect(peer.multiplayerEnded != nil, "peer never learned the host left")
+        #expect(peer.showsEndedAlert && !peer.showsResultSheet)
         peer.quitToMenu()
     }
 
@@ -252,11 +254,13 @@ struct MultiplayerLoopbackTests {
         // message handling.
         var forged = 0
         var rejections = 0
+        var liveSeq = 0
         let original = peerT.onMessage
         peerT.onMessage = { id, message in
             if case .rejected = message {
                 rejections += 1
             }
+            if case .commit(_, let seq, _) = message { liveSeq = max(liveSeq, seq + 1) }
             original?(id, message)
         }
 
@@ -268,8 +272,9 @@ struct MultiplayerLoopbackTests {
                 // The guest (south) tries to answer for the WEST bot. Legal
                 // per the engine whenever west hasn't answered an open claim
                 // window — the host must still refuse it every single time,
-                // because the payload seat isn't the sender's own.
-                peerT.send(.propose(action: .respond(seat: .west, .pass), seq: 0), to: nil)
+                // because the payload seat isn't the sender's own. The live seq
+                // keeps the staleness check from rejecting it first.
+                peerT.send(.propose(action: .respond(seat: .west, .pass), seq: liveSeq), to: nil)
                 forged += 1
             }
             try await Task.sleep(for: .milliseconds(25))
@@ -279,7 +284,15 @@ struct MultiplayerLoopbackTests {
         #expect(host.outcome != nil && peer.outcome != nil, "hand never finished")
         #expect(forged > 0)
         #expect(rejections >= forged, "a forged respond was accepted (\(rejections)/\(forged) rejected)")
+
+        // The host closes the table from the result sheet: the peer's sheet
+        // stays up and says so, because an alert can't show from under it.
         host.quitToMenu()
+        for _ in 0..<200 where peer.multiplayerEnded == nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(peer.multiplayerEnded != nil)
+        #expect(peer.showsResultSheet && !peer.showsEndedAlert)
         peer.quitToMenu()
     }
 
@@ -410,5 +423,113 @@ struct MultiplayerLoopbackTests {
         #expect(host.outcome != nil && peer.outcome != nil, "peer stayed frozen after its proposal was lost")
         host.quitToMenu()
         peer.quitToMenu()
+    }
+
+    /// Plays until `done`, at most `seconds`.
+    private func play(_ players: [GameViewModel], seconds: Double, until done: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while !done(), ContinuousClock.now < deadline {
+            players.forEach(autoplay)
+            try await Task.sleep(for: .milliseconds(25))
+        }
+    }
+
+    private func acting(_ vm: GameViewModel) -> Seat? {
+        vm.state.flatMap { GameRunner.actingSeat(in: $0) }
+    }
+
+    /// The peer can't notice this one alone: no later message shows a gap,
+    /// because the host is itself waiting for the peer's move.
+    @Test("Losing the very commit that hands the peer its turn doesn't freeze the table", .timeLimit(.minutes(2)))
+    func droppedCommitBeforePeerTurn() async throws {
+        let (host, peer, renderers, hostWire, _) = makeObservedGame(seed: 777)
+        defer { _ = renderers }
+        var dropped = false
+        hostWire.shouldDrop = { [weak host] message in
+            guard !dropped, case .commit = message, let host, self.acting(host) == .south else { return false }
+            dropped = true
+            return true
+        }
+        try await play([host, peer], seconds: 60) { dropped }
+        #expect(dropped, "the fault was never injected")
+        let stuckAt = try #require(host.state)
+        try await play([host, peer], seconds: 20) { host.state != stuckAt }
+        #expect(host.state != stuckAt, "the peer never got to move")
+        host.quitToMenu()
+        peer.quitToMenu()
+    }
+
+    @Test("A peer that missed the start message is sent it again and catches up", .timeLimit(.minutes(2)))
+    func droppedStartIsRepeated() async throws {
+        let (hostT, peerT) = LoopbackTransport.pair()
+        let config = makeConfig(hostID: hostT.localPeerID, peerID: peerT.localPeerID, seed: 31)
+        let host = GameViewModel()
+        let peer = GameViewModel()
+        let renderers = [NullRenderer(), NullRenderer()]
+        host.attachRenderer(renderers[0])
+        peer.attachRenderer(renderers[1])
+        host.selectSpeed(.fast)
+        var restart: GameConfig?
+        peerT.onMessage = { _, message in
+            if case .start(let config) = message { restart = config }
+        }
+        host.startMultiplayerGame(config: config, transport: hostT, isHost: true)
+        try await play([host], seconds: 15) { restart != nil }
+        let resent = try #require(restart, "the start message was never repeated")
+        #expect(resent == config)
+
+        peer.startMultiplayerGame(config: resent, transport: peerT, isHost: false)
+        var peerMoved = false
+        try await play([host, peer], seconds: 40) {
+            if let south = host.state?[.south], !south.discards.isEmpty || !south.melds.isEmpty { peerMoved = true }
+            return peerMoved
+        }
+        #expect(peerMoved, "the late peer never got into the hand")
+        host.quitToMenu()
+        peer.quitToMenu()
+    }
+
+    @Test("A move answering an earlier position is refused", .timeLimit(.minutes(2)))
+    func staleProposalRejected() async throws {
+        let (hostT, peerT) = LoopbackTransport.pair()
+        let config = makeConfig(hostID: hostT.localPeerID, peerID: peerT.localPeerID, seed: 777)
+        let host = GameViewModel()
+        let renderer = NullRenderer()
+        host.attachRenderer(renderer)
+        host.selectSpeed(.fast)
+        var nextSeq = 0
+        var rejections = 0
+        peerT.onMessage = { _, message in
+            if case .commit(_, let seq, _) = message { nextSeq = max(nextSeq, seq + 1) }
+            if case .rejected = message { rejections += 1 }
+        }
+        host.startMultiplayerGame(config: config, transport: hostT, isHost: true)
+        try await play([host], seconds: 60) { self.acting(host) == .south && nextSeq > 0 }
+        try await Task.sleep(for: .milliseconds(300))
+        let before = try #require(host.state)
+        let move = try #require(Reducer.legalActions(in: before, for: .south, rules: .standard).first)
+
+        peerT.send(.propose(action: move, seq: nextSeq - 1), to: nil)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(rejections == 1)
+        #expect(host.state == before)
+
+        peerT.send(.propose(action: move, seq: nextSeq), to: nil)
+        for _ in 0..<100 where host.state == before { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(host.state != before, "the same move with the live seq is accepted")
+        #expect(rejections == 1)
+        host.quitToMenu()
+    }
+
+    @Test("Peer IDs fit MultipeerConnectivity's 63-byte limit and stay unique")
+    func peerNameLimit() {
+        let family = String(repeating: "👨‍👩‍👧‍👦", count: 12)
+        for name in ["", "Ana", family, String(repeating: "é", count: 60)] {
+            let id = MultipeerTransport.peerName(for: name)
+            #expect((1...63).contains(id.utf8.count), "\(id.utf8.count) bytes")
+            #expect(id != MultipeerTransport.peerName(for: name))
+        }
+        #expect(MultipeerTransport.peerName(for: "Ana").hasPrefix("Ana#"))
+        #expect(MultipeerTransport.peerName(for: family).hasPrefix("👨‍👩‍👧‍👦"))
     }
 }

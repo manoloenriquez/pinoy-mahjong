@@ -118,6 +118,8 @@ enum CoachPhrases {
                 parts.append("Four of a kind banks a whole set and draws you a fresh tile.")
             case .waitingOn(let tiles, let unseen):
                 parts.append("You'll be one tile from winning: you need \(list(tiles)) (\(unseen) still unseen).")
+            case .deadWait(let tiles):
+                parts.append("This shape needs \(list(tiles)), but you can already see every copy — look for a new wait.")
             case .keepsMostChances(let count):
                 parts.append("Of your equally good discards, this keeps the most tiles that help (\(count) unseen).")
             }
@@ -205,6 +207,10 @@ enum ActionPhrases {
     }
 
     static func melds(seat: Seat, meld: Meld) -> String {
+        // A concealed kang's tile is hidden from everyone but its owner.
+        if !meld.isExposed, seat != SeatNames.localSeat {
+            return "\(SeatNames.name(for: seat)) declares a concealed Kang"
+        }
         let action = switch meld.kind {
         case .pung: "pung"
         case .chow: "chow"

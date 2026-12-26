@@ -73,6 +73,24 @@ struct CoachTests {
         }
     }
 
+    @Test("Tiles already all visible are never promised as a wait")
+    func deadWaits() throws {
+        func waits(exhausting notation: String) throws -> [CoachAdvice.Rationale] {
+            var state = GameState.newGame(seed: 1, rules: rules)
+            let dealer = state.dealer
+            // Waits on 3D/6D; one 3D is already in hand.
+            state[dealer].concealed = Tile.tiles("1D 2D 3D 1B 2B 3B 4B 5B 6B 1C 2C 3C 7C 7C 4D 5D 9B")
+            let other = Seat.allCases.first { $0 != dealer }!
+            state[other].discards = Tile.tiles(notation)
+            return try #require(Coach.advise(state: state, seat: dealer, rules: rules)).rationale
+        }
+        let half = try waits(exhausting: "3D 3D 3D")
+        #expect(half.contains(.waitingOn(Tile.tiles("6D"), unseen: 4)))
+        let dead = try waits(exhausting: "3D 3D 3D 6D 6D 6D 6D")
+        #expect(!dead.contains { if case .waitingOn = $0 { true } else { false } })
+        #expect(dead.contains(.deadWait(Tile.tiles("3D 6D"))))
+    }
+
     @Test("Claim advice: take a pung that helps, pass a chow that doesn't")
     func claimAdvice() throws {
         // Fixture mid-claim-window, mirroring ClaimPriorityTests' shape.

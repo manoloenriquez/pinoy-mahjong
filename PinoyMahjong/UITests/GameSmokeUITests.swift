@@ -52,7 +52,20 @@ final class GameSmokeUITests: XCTestCase {
         button("Close How to Play").tap()
         XCTAssertTrue(button("New Game").waitForExistence(timeout: 5))
 
+        button("About & Privacy").tap()
+        XCTAssertTrue(app.staticTexts["About & Privacy"].firstMatch.waitForExistence(timeout: 5))
+        shot("about")
+        button("Done").tap()
+        XCTAssertTrue(button("New Game").waitForExistence(timeout: 5))
+
+        // With a saved game on the device, New Game asks before replacing it.
+        let hadSave = button("Resume").exists
         button("New Game").tap()
+        let confirm = app.alerts["Start a new game?"]
+        if hadSave {
+            XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+            confirm.buttons["New Game"].tap()
+        }
         XCTAssertTrue(button("Menu").waitForExistence(timeout: 15))
         shot("board-start")
 

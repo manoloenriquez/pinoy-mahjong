@@ -32,6 +32,9 @@ public struct CoachAdvice: Sendable, Equatable {
         /// complete it, and this many copies are still unseen (in the wall or
         /// other hands) from this player's point of view.
         case waitingOn([Tile], unseen: Int)
+        /// The hand has a winning shape, but every copy of the tiles that
+        /// would complete it is already visible to this player.
+        case deadWait([Tile])
         /// Of the equally close discards, this one keeps the most unseen
         /// tiles that would improve the hand (tile efficiency).
         case keepsMostChances(Int)
@@ -157,10 +160,13 @@ public enum Coach {
         }
         let after = remainder(after: choice)
         let waits = HandAnalysis.winningTiles(concealed: after, melds: player.melds, rules: rules)
-        if !waits.isEmpty {
+        let liveWaits = waits.filter { visible.unseen($0) > 0 }
+        if !liveWaits.isEmpty {
             // Visible counts come from the current state, where the chosen
             // tile is still in hand — it stays counted once it hits the river.
-            rationale.append(.waitingOn(waits, unseen: waits.reduce(0) { $0 + visible.unseen($1) }))
+            rationale.append(.waitingOn(liveWaits, unseen: liveWaits.reduce(0) { $0 + visible.unseen($1) }))
+        } else if !waits.isEmpty {
+            rationale.append(.deadWait(waits))
         } else {
             if let chances = acceptance[choice], Set(acceptance.values).count > 1 {
                 rationale.append(.keepsMostChances(chances))

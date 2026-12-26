@@ -82,7 +82,10 @@ order wins it. Only three other copies of a tile exist, so at most one Pung or
 Kang claim is possible. A claimant who is outranked is told so in the app.
 
 Turn order skips to whoever claimed: after a Pung or Kang the claimant
-discards and play continues from them.
+discards and play continues from them. If the claim itself completed the hand
+(the player chose Pung or Chow where Win was also possible), they may declare
+Win instead of discarding. It scores as a tódas with that set exposed, so
+claiming Win outright is never worse and also keeps Win's priority.
 
 Engine: `Reducer.legalClaims`, `Reducer.resolveClaims`.
 

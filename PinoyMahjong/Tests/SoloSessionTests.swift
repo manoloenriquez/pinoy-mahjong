@@ -16,7 +16,10 @@ private final class CountingRenderer: BoardRenderer {
 
     func animate(from old: GameState, to new: GameState, events: [GameEvent]) async {
         animationCount += 1
+        // Not cancellable, like an SKAction that has already started.
+        while holdsAnimations { await Task.yield() }
     }
+    var holdsAnimations = false
 
     func sync(_ state: GameState, selected: HandTileSlot?) {
         syncCount += 1
@@ -166,6 +169,51 @@ struct SoloSessionTests {
             #expect(!viewModel.humanActionInFlight)
             viewModel.quitToMenu()
         }
+
+        @Test("A tap on a tile that already left the hand selects nothing")
+        func staleTileTap() async throws {
+            SessionStore.clear()
+            defer { SessionStore.clear() }
+
+            let viewModel = GameViewModel()
+            let renderer = CountingRenderer()
+            viewModel.startNewGame(seed: eastDealerSeed())
+            viewModel.attachRenderer(renderer)
+            await waitUntil { viewModel.isHumanTurn }
+            let held = Set(viewModel.handSlots.map(\.tile))
+            let absent = try #require((1...9).map { Tile.suited(.dots, $0) }.first { !held.contains($0) })
+            viewModel.tileTapped(HandTileSlot(concealedIndex: 0, tile: absent, isDrawn: false))
+            #expect(viewModel.selectedHandTile == nil)
+            viewModel.quitToMenu()
+        }
+
+        @Test("An abandoned game's last animation can't touch the new game")
+        func abandonedMoveLeavesNewGameAlone() async throws {
+            SessionStore.clear()
+            defer { SessionStore.clear() }
+
+            let viewModel = GameViewModel()
+            let renderer = CountingRenderer()
+            viewModel.startNewGame(seed: eastDealerSeed())
+            viewModel.attachRenderer(renderer)
+            await waitUntil { viewModel.isHumanTurn }
+            renderer.holdsAnimations = true
+            viewModel.tileTapped(viewModel.handSlots[0])
+            viewModel.confirmDiscard()
+            await waitUntil { renderer.animationCount == 1 }
+            #expect(renderer.animationCount == 1)
+
+            viewModel.quitToMenu()
+            viewModel.startNewGame(seed: eastDealerSeed())
+            viewModel.attachRenderer(renderer)
+            let fresh = try #require(viewModel.state)
+            renderer.holdsAnimations = false
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(viewModel.state == fresh, "nothing moved until the player does")
+            #expect(viewModel.isHumanTurn)
+            #expect(renderer.animationCount == 1)
+            viewModel.quitToMenu()
+        }
     }
 
     // MARK: - Save / resume contract
@@ -306,7 +354,45 @@ struct SoloSessionTests {
             #expect(!FileManager.default.fileExists(atPath: SessionStore.fileURL.path))
         }
 
+        @Test("A save that decodes but can't be played is refused and cleared")
+        func damagedSaveRefused() throws {
+            defer { SessionStore.clear() }
+            var badTile = SessionState(game: GameState.newGame(seed: 9, rules: .standard))
+            badTile.game[.west].concealed[0] = .suited(.bamboo, 10)
+            var noScores = SessionState(game: GameState.newGame(seed: 9, rules: .standard))
+            noScores.markers = []
+            for damaged in [badTile, noScores] {
+                SessionStore.clear()
+                try JSONEncoder().encode(damaged).write(to: SessionStore.fileURL)
+                #expect(SessionStore.load() == nil)
+                #expect(!SessionStore.hasSession)
+            }
+        }
+
         // MARK: Resume lands on the same decision
+
+        @Test("Losing a claim is still announced after a resume")
+        func submittedClaimSurvivesResume() async {
+            SessionStore.clear()
+            defer { SessionStore.clear() }
+
+            // East's Pung is in; South's neighbour West, holding the win, is
+            // yet to answer and takes the tile.
+            var game = claimWindowState()
+            game[.west].concealed = Tile.tiles("5D 1B 1B 1B 2B 3B 4B 5B 6B 7B 1C 2C 3C 7C 8C 9C")
+            game.phase = .awaitingClaims(
+                discard: Tile.tiles("5D")[0], by: .south, responses: [.east: .claim(.pung), .north: .pass]
+            )
+            SessionStore.save(SessionState(game: game, difficulty: .hard))
+            let viewModel = GameViewModel()
+            let renderer = CountingRenderer()
+            viewModel.selectSpeed(.fast)
+            viewModel.resumeSavedSession()
+            viewModel.attachRenderer(renderer)
+            await waitUntil { viewModel.claimLostNotice != nil }
+            #expect(viewModel.claimLostNotice != nil)
+            viewModel.quitToMenu()
+        }
 
         @Test("Resume inside an open claim window re-prompts the claim")
         func resumeInClaimWindow() async {

@@ -63,10 +63,21 @@ final class MultipeerTransport: NSObject, GameTransport {
         // MCPeerID display names must be unique in a session; two identically
         // named iPhones would otherwise collide. The suffix never shows in UI
         // (rosters use the clean name from `hello`).
-        self.myPeerID = MCPeerID(displayName: "\(name)#\(UUID().uuidString.prefix(4))")
+        self.myPeerID = MCPeerID(displayName: Self.peerName(for: name))
         self.session = MCSession(peer: myPeerID, securityIdentity: nil, encryptionPreference: .required)
         super.init()
         session.delegate = self
+    }
+
+    /// MCPeerID raises an exception (a crash) when the name exceeds 63 UTF-8
+    /// BYTES, which a short run of emoji does. The suffix is long enough that
+    /// two devices with the same name never share an ID, because the ID is
+    /// what assigns seats.
+    static func peerName(for name: String) -> String {
+        let suffix = "#" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)
+        var short = name
+        while short.utf8.count + suffix.utf8.count > 63 { short.removeLast() }
+        return (short.isEmpty ? "Player" : short) + suffix
     }
 
     func start() {

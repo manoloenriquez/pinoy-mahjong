@@ -162,6 +162,21 @@ struct HowToPlayView: View {
         }
     }
 
+    private func tileGroups(_ groups: [HowToPlayContent.TileGroup], width: CGFloat) -> some View {
+        HStack(alignment: .bottom, spacing: width * 0.45) {
+            ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+                VStack(spacing: 3) {
+                    TileGroupView(tiles: Tile.tiles(group.notation), label: group.label, width: width)
+                    Text(group.label)
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.65))
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .fixedSize()
+    }
+
     @ViewBuilder
     private func blockView(_ block: HowToPlayContent.Block) -> some View {
         switch block {
@@ -186,15 +201,10 @@ struct HowToPlayView: View {
 
         case .tiles(let groups, let caption):
             VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .bottom, spacing: 14) {
-                    ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
-                        VStack(spacing: 3) {
-                            TileGroupView(tiles: Tile.tiles(group.notation), label: group.label, width: 30)
-                            Text(group.label)
-                                .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.65))
-                                .accessibilityHidden(true)
-                        }
+                // A full 17-tile hand is wider than a small phone.
+                ViewThatFits(in: .horizontal) {
+                    ForEach([30, 26, 22, 18] as [CGFloat], id: \.self) { width in
+                        tileGroups(groups, width: width)
                     }
                 }
                 if let caption {
@@ -330,7 +340,7 @@ enum HowToPlayContent {
                 "Kang — you hold three of the tile. Anyone can claim it.",
                 "Chow — the tile completes a run. Only the player right after the discarder (the next to play) may Chow.",
             ]),
-            .text("A claimed set is placed face-up for everyone to see, then you discard and play continues from you — even if that skips someone's turn."),
+            .text("A claimed set is placed face-up for everyone to see, then you discard and play continues from you — even if that skips someone's turn. If the claim completed your whole hand, you can still press Win! instead of discarding."),
             .text("If two players want the same tile: Win beats Pung or Kang, which beats Chow. If two players both want to Win on it, the one next in turn order gets it. If your claim loses, the app tells you who beat you."),
         ]),
         Lesson(id: "kang", title: "Kang", icon: "square.grid.2x2", blocks: [

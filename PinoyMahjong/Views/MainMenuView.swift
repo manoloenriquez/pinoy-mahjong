@@ -4,6 +4,8 @@ struct MainMenuView: View {
     @Bindable var viewModel: GameViewModel
     let onMultiplayer: (LobbyViewModel.Mode) -> Void
     @State private var showsHowToPlay = false
+    @State private var showsAbout = false
+    @State private var confirmsNewGame = false
 
     private let gold = Color(red: 0.95, green: 0.75, blue: 0.25)
     private let goldText = Color(red: 0.25, green: 0.15, blue: 0.02)
@@ -28,8 +30,23 @@ struct MainMenuView: View {
                 menu(compact: true)
             }
         }
+        .overlay(alignment: .bottomTrailing) {
+            Button("About & Privacy") { showsAbout = true }
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.7))
+                .padding(12)
+                .contentShape(Rectangle())
+        }
+        .ignoresSafeArea(.keyboard)
         .fullScreenCover(isPresented: $showsHowToPlay) {
             HowToPlayView { showsHowToPlay = false }
+        }
+        .sheet(isPresented: $showsAbout) { AboutView() }
+        .alert("Start a new game?", isPresented: $confirmsNewGame) {
+            Button("New Game", role: .destructive) { viewModel.startNewGame() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your saved game and its scores will be replaced.")
         }
     }
 
@@ -72,7 +89,11 @@ struct MainMenuView: View {
                         }
                     }
                     Button {
-                        viewModel.startNewGame()
+                        if viewModel.hasSavedSession {
+                            confirmsNewGame = true
+                        } else {
+                            viewModel.startNewGame()
+                        }
                     } label: {
                         Text("New Game")
                             .font(.title3.bold())
