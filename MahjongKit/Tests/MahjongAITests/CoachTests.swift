@@ -12,18 +12,30 @@ struct CoachTests {
     @Test("Every position of real games passes save validation")
     func realGamesAreWellFormed() {
         let bot = BotPlayer(aggressiveness: 1, skill: 1)
+        var claimsSeen = 0
+        var robsSeen = 0
         for seed: UInt64 in 1...60 {
             var state = GameState.newGame(seed: seed, rules: rules)
-            while let seat = GameRunner.actingSeat(in: state),
-                  let action = bot.decide(state: state, seat: seat, rules: rules),
-                  case .applied(let next, _) = Reducer.apply(action, to: state, rules: rules) {
+            while let seat = GameRunner.actingSeat(in: state) {
+                guard let action = bot.decide(state: state, seat: seat, rules: rules),
+                      case .applied(let next, _) = Reducer.apply(action, to: state, rules: rules) else {
+                    Issue.record("seed \(seed) stopped in \(state.phase)")
+                    return
+                }
                 state = next
+                switch state.phase {
+                case .awaitingClaims(_, _, let responses) where responses.values.contains { $0 != .pass }: claimsSeen += 1
+                case .awaitingKangRob: robsSeen += 1
+                default: break
+                }
                 if !state.isWellFormed(rules: rules) {
                     Issue.record("seed \(seed) rejected in \(state.phase)")
                     return
                 }
             }
         }
+        #expect(claimsSeen > 0, "no window with a submitted claim was checked")
+        #expect(robsSeen > 0, "no rob-the-kang window was checked")
     }
 
     @Test("Advice always maps to a legal action across seeded games")

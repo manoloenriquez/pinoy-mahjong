@@ -637,6 +637,9 @@ final class GameViewModel {
     }
 
     private func handleNetAsPeer(_ message: NetMessage, from peerID: String) {
+        // Data and disconnects arrive on separate callbacks, so a snapshot can
+        // land after the table closed and wipe the result that says so.
+        guard multiplayerEnded == nil else { return }
         guard peerID == hostPeerID else { return }
         switch message {
         case .commit(let action, let seq, let checksum):

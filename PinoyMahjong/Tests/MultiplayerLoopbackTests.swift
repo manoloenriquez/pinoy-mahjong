@@ -531,7 +531,7 @@ struct MultiplayerLoopbackTests {
     /// and leaves. It must end up with exactly one way out of the table.
     @Test("A table that closes during the peer's last animation still says so", .timeLimit(.minutes(3)), arguments: LateEnding.allCases)
     func closesDuringFinalAnimation(_ ending: LateEnding) async throws {
-        let (host, peer, renderers, hostWire, _) = makeObservedGame(seed: 314)
+        let (host, peer, renderers, hostWire, peerWire) = makeObservedGame(seed: 314)
         let isFinal: @MainActor () -> Bool = { [weak host] in
             if case .finished = host?.state?.phase { true } else { false }
         }
@@ -559,6 +559,17 @@ struct MultiplayerLoopbackTests {
         #expect(peer.multiplayerEnded != nil)
         #expect(peer.showsResultSheet == (ending == .nextHandQueued))
         #expect(peer.showsEndedAlert == (ending == .badChecksum))
+
+        // A snapshot that was still in flight must not reopen the table.
+        let shown = peer.outcome
+        let deliver = try #require(peerWire.onMessage)
+        deliver(hostWire.localPeerID, .resync(SyncSnapshot(
+            state: GameState.newGame(seed: 7, rules: .standard), nextSeq: 500, discardLog: [],
+            lastSettledDiscard: nil, markers: [0, 0, 0, 0], handsPlayed: 1, dealPasses: 0
+        )))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(peer.outcome == shown)
+        #expect(peer.showsResultSheet != peer.showsEndedAlert)
         peer.quitToMenu()
     }
 

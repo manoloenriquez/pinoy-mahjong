@@ -361,7 +361,11 @@ struct SoloSessionTests {
             badTile.game[.west].concealed[0] = .suited(.bamboo, 10)
             var noScores = SessionState(game: GameState.newGame(seed: 9, rules: .standard))
             noScores.markers = []
-            for damaged in [badTile, noScores] {
+            var hugeCount = SessionState(game: GameState.newGame(seed: 9, rules: .standard))
+            hugeCount.handsPlayed = .max
+            var hugeFlowers = SessionState(game: GameState.newGame(seed: 9, rules: .standard))
+            hugeFlowers.game[.east].flowerCount = .max
+            for damaged in [badTile, noScores, hugeCount, hugeFlowers] {
                 SessionStore.clear()
                 try JSONEncoder().encode(damaged).write(to: SessionStore.fileURL)
                 #expect(SessionStore.load() == nil)

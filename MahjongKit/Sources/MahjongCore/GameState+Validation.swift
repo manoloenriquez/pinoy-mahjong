@@ -14,7 +14,7 @@ extension GameState {
     public func isWellFormed(rules: RuleSet = .standard) -> Bool {
         guard players.map(\.seat) == Seat.allCases else { return false }
         for player in players {
-            guard player.flowerCount >= 0, player.melds.count <= 5,
+            guard (0...36).contains(player.flowerCount), player.melds.count <= 5,
                   player.concealed.allSatisfy(\.isWellFormed),
                   player.discards.allSatisfy(\.isWellFormed),
                   player.melds.allSatisfy(\.isWellFormed) else { return false }

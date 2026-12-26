@@ -63,9 +63,10 @@ struct SessionState: Codable, Sendable, Equatable {
         discardLog = try container.decodeIfPresent([DiscardRef].self, forKey: .discardLog) ?? []
         difficulty = try container.decodeIfPresent(Difficulty.self, forKey: .difficulty) ?? .normal
         // Decodable is not the same as playable: resuming a damaged file
-        // would trap in the engine or the scoreboard.
+        // would trap in the engine or the scoreboard (so would counting up
+        // from a number near Int.max).
         guard game.isWellFormed(), markers.count == Seat.allCases.count,
-              markers.allSatisfy({ $0 >= 0 }), handsPlayed >= 0, dealPasses >= 0 else {
+              (markers + [handsPlayed, dealPasses]).allSatisfy((0...1_000_000).contains) else {
             throw DecodingError.dataCorrupted(DecodingError.Context(
                 codingPath: container.codingPath,
                 debugDescription: "Save is damaged"
