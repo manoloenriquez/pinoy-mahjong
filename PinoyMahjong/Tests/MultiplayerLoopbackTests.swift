@@ -9,8 +9,12 @@ import MahjongNet
 /// below exercise the full view-model + protocol stack with no SpriteKit.
 @MainActor
 private final class NullRenderer: BoardRenderer {
+    /// While true, animations hang, like a peer that is still catching up.
+    var holdsAnimations = false
     func presentDeal(_ state: GameState) async {}
-    func animate(from old: GameState, to new: GameState, events: [GameEvent]) async {}
+    func animate(from old: GameState, to new: GameState, events: [GameEvent]) async {
+        while holdsAnimations { try? await Task.sleep(for: .milliseconds(5)) }
+    }
     func sync(_ state: GameState, selected: HandTileSlot?) {}
     func updateDisplay(_ display: BoardDisplay) {}
 }
@@ -519,6 +523,43 @@ struct MultiplayerLoopbackTests {
         #expect(host.state != before, "the same move with the live seq is accepted")
         #expect(rejections == 1)
         host.quitToMenu()
+    }
+
+    enum LateEnding: CaseIterable { case nextHandQueued, badChecksum }
+
+    /// The peer is still animating the winning move when the host moves on
+    /// and leaves. It must end up with exactly one way out of the table.
+    @Test("A table that closes during the peer's last animation still says so", .timeLimit(.minutes(3)), arguments: LateEnding.allCases)
+    func closesDuringFinalAnimation(_ ending: LateEnding) async throws {
+        let (host, peer, renderers, hostWire, _) = makeObservedGame(seed: 314)
+        let isFinal: @MainActor () -> Bool = { [weak host] in
+            if case .finished = host?.state?.phase { true } else { false }
+        }
+        hostWire.transform = { message in
+            guard case .commit(let action, let seq, _) = message, isFinal() else { return message }
+            renderers[1].holdsAnimations = ending == .nextHandQueued
+            return ending == .badChecksum ? .commit(action: action, seq: seq, checksum: "deadbeef") : message
+        }
+        // With the bad checksum the host never answers the repair request.
+        hostWire.shouldDrop = { message in
+            if case .resync = message { ending == .badChecksum } else { false }
+        }
+        try await play([host, peer], seconds: 90) { host.outcome != nil }
+        try #require(host.outcome != nil)
+        try await Task.sleep(for: .milliseconds(200))
+        if ending == .nextHandQueued {
+            #expect(peer.outcome == nil, "the peer should still be animating")
+            host.startNextHand(seed: 7)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        host.quitToMenu()
+        for _ in 0..<200 where peer.multiplayerEnded == nil { try await Task.sleep(for: .milliseconds(10)) }
+        renderers[1].holdsAnimations = false
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(peer.multiplayerEnded != nil)
+        #expect(peer.showsResultSheet == (ending == .nextHandQueued))
+        #expect(peer.showsEndedAlert == (ending == .badChecksum))
+        peer.quitToMenu()
     }
 
     @Test("Peer IDs fit MultipeerConnectivity's 63-byte limit and stay unique")

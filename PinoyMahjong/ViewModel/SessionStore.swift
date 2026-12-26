@@ -64,7 +64,7 @@ struct SessionState: Codable, Sendable, Equatable {
         difficulty = try container.decodeIfPresent(Difficulty.self, forKey: .difficulty) ?? .normal
         // Decodable is not the same as playable: resuming a damaged file
         // would trap in the engine or the scoreboard.
-        guard game.isWellFormed, markers.count == Seat.allCases.count,
+        guard game.isWellFormed(), markers.count == Seat.allCases.count,
               markers.allSatisfy({ $0 >= 0 }), handsPlayed >= 0, dealPasses >= 0 else {
             throw DecodingError.dataCorrupted(DecodingError.Context(
                 codingPath: container.codingPath,

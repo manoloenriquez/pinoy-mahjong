@@ -155,20 +155,29 @@ struct LaunchRulesTests {
     @Test("Real games stay well formed; damaged states do not pass")
     func wellFormed() {
         for seed: UInt64 in 1...20 {
-            #expect(GameState.newGame(seed: seed, rules: rules).isWellFormed)
+            #expect(GameState.newGame(seed: seed, rules: rules).isWellFormed())
         }
         let good = GameState.newGame(seed: 1, rules: rules)
         var badRank = good
         badRank[.east].concealed[0] = .suited(.dots, 10)
-        #expect(!badRank.isWellFormed)
+        #expect(!badRank.isWellFormed())
         var shortMeld = good
         shortMeld[.west].melds = [Meld(kind: .kang, tiles: Tile.tiles("1D 1D 1D"), isExposed: true)]
-        #expect(!shortMeld.isWellFormed)
+        #expect(!shortMeld.isWellFormed())
         var allAnswered = good
         allAnswered.phase = .awaitingClaims(
             discard: Tile.tiles("1D")[0], by: .east, responses: [.south: .pass, .west: .pass, .north: .pass]
         )
-        #expect(!allAnswered.isWellFormed)
+        #expect(!allAnswered.isWellFormed())
+        // Claims for tiles the seat doesn't hold trap when the window resolves.
+        for claim: Claim in [.pung, .kang, .win, .chow(.suited(.dots, 2), .suited(.dots, 3))] {
+            var impossible = good
+            impossible[.south].concealed = Tile.tiles("9B 9B 9B 9C 9C 9C 5B 5B 5B 5C 5C 5C 7B 7B 7C 7C")
+            impossible.phase = .awaitingClaims(discard: Tile.tiles("1D")[0], by: .east, responses: [.south: .claim(claim)])
+            #expect(!impossible.isWellFormed(), "\(claim)")
+            impossible.phase = .awaitingClaims(discard: Tile.tiles("1D")[0], by: .east, responses: [.south: .pass])
+            #expect(impossible.isWellFormed())
+        }
     }
 
     @Test("Robbed kang stores the best reading in the outcome")

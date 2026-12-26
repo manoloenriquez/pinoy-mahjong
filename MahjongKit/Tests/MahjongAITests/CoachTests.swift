@@ -7,6 +7,25 @@ struct CoachTests {
 
     private let rules = RuleSet.standard
 
+    /// The app refuses to resume a save that fails this check, so it must
+    /// accept every position a real game can be saved in.
+    @Test("Every position of real games passes save validation")
+    func realGamesAreWellFormed() {
+        let bot = BotPlayer(aggressiveness: 1, skill: 1)
+        for seed: UInt64 in 1...60 {
+            var state = GameState.newGame(seed: seed, rules: rules)
+            while let seat = GameRunner.actingSeat(in: state),
+                  let action = bot.decide(state: state, seat: seat, rules: rules),
+                  case .applied(let next, _) = Reducer.apply(action, to: state, rules: rules) {
+                state = next
+                if !state.isWellFormed(rules: rules) {
+                    Issue.record("seed \(seed) rejected in \(state.phase)")
+                    return
+                }
+            }
+        }
+    }
+
     @Test("Advice always maps to a legal action across seeded games")
     func adviceIsAlwaysLegal() {
         let bots: [Seat: BotPlayer] = Dictionary(uniqueKeysWithValues: Seat.allCases.map { ($0, BotPlayer()) })

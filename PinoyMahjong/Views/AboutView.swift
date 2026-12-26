@@ -16,7 +16,7 @@ struct AboutView: View {
     private static let policy: [(title: String, text: String)] = [
         ("The short version", "Pinoy Mahjong does not collect, store on a server, sell or share any personal data. There are no accounts, ads, analytics or trackers, and the app never connects to the internet."),
         ("What stays on your device", "Your saved game, scores, settings, the lessons you have read and the player name you type are kept only on your device. Deleting the app deletes them."),
-        ("Nearby play", "If you choose Host or Join, the app uses your local network and Bluetooth to connect directly to devices near you. The name you typed (or your device's name if you left it blank) and the moves in the game are sent, encrypted, only to the devices at your table. They are not kept after the game ends. iOS asks for your permission first, and you can turn it off at any time in Settings → Privacy & Security → Local Network."),
+        ("Nearby play", "If you choose Host or Join, the app uses your local network and Bluetooth to connect directly to devices near you. The name you typed (or your device's name if you left it blank) is visible to nearby devices that are looking for a table while you host or join. The moves in the game are sent, encrypted, only to the devices at your table. Other devices keep none of it after the game ends. iOS asks for your permission first, and you can turn it off at any time in Settings → Privacy & Security → Local Network."),
         ("Children", "The app collects no data from anyone, including children."),
         ("Questions", "Use the support page linked from the app's App Store listing."),
     ]

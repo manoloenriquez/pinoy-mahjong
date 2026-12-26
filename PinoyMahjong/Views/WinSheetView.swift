@@ -154,7 +154,7 @@ struct WinSheetView: View {
     }
 
     private func handRow(_ decomposition: WinDecomposition, width: CGFloat) -> some View {
-        HStack(alignment: .bottom, spacing: width * 0.4) {
+        HStack(alignment: .top, spacing: width * 0.4) {
             ForEach(Array(decomposition.sets.enumerated()), id: \.offset) { _, meld in
                 VStack(spacing: 2) {
                     TileGroupView(tiles: meld.tiles, label: setLabel(meld), width: width)

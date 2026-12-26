@@ -32,14 +32,17 @@ struct BoardLayout {
     var riverTile: CGSize { CGSize(width: 21 * scale, height: 28 * scale) }
     var meldTile: CGSize { CGSize(width: 27 * scale, height: 36 * scale) }
 
+    /// How far a selected tile rises out of the hand.
+    var selectionLift: CGFloat { 12 * scale }
+
     /// Top edge of the local player's hand row.
     var humanHandTop: CGFloat { seat(0).handCenter.y + humanTile.height / 2 }
 
     // MARK: - Controls over the board (distances from the safe-area edges)
 
-    /// Discard / Win / Kang sit on a line just above the hand, below the
+    /// Discard / Win / Kang sit on a line clear of a raised tile, below the
     /// right seat's river and left of the local player's exposed sets.
-    var actionBarBottomPadding: CGFloat { max(0, humanHandTop + 6 * scale - insets.bottom) }
+    var actionBarBottomPadding: CGFloat { max(0, humanHandTop + selectionLift + 2 * scale - insets.bottom) }
     var actionBarTrailingPadding: CGFloat {
         let laneLeft = seat(0).meldCenter.x - meldTile.width / 2 - 6 * scale
         return max(0, size.width - insets.right - laneLeft)
@@ -79,7 +82,7 @@ struct BoardLayout {
                 handCenter: CGPoint(x: safeRight - 12 * s, y: c.y),
                 meldCenter: CGPoint(x: safeRight - 52 * s, y: sideMeldLowest(besideOwnMelds: true)),
                 // Raised so its lowest tile clears the Discard button.
-                riverOrigin: CGPoint(x: c.x + 108 * s, y: c.y + 9 * s),
+                riverOrigin: CGPoint(x: c.x + 108 * s, y: c.y + 19 * s),
                 rotation: .pi / 2,
                 // Inboard of the exposed-set lane, which used to cover it.
                 badgePosition: CGPoint(x: safeRight - 122 * s, y: c.y + 20 * s),

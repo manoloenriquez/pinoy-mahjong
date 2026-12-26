@@ -250,7 +250,9 @@ final class GameViewModel {
         // drops the connection.
         guard multiplayerEnded == nil else { return }
         multiplayerEnded = reason
-        endedWithResult = if case .finished = state?.phase { true } else { false }
+        // While a resync is pending the finish is unverified, and with the
+        // host gone it always will be: no sheet is coming.
+        endedWithResult = if case .finished = state?.phase { !resyncPending } else { false }
     }
 
     var isMultiplayer: Bool {
@@ -769,6 +771,12 @@ final class GameViewModel {
                     recordOutcomeIfNeeded()
                 }
             case .nextHand(let seed, let dealer, let roundWind):
+                // A hand dealt just before the table closed would clear the
+                // result that carries the news.
+                guard multiplayerEnded == nil else {
+                    applyQueue.removeAll()
+                    break drain
+                }
                 beginNextHand(seed: seed, dealer: dealer, roundWind: roundWind)
             }
         }

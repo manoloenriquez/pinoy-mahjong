@@ -121,6 +121,39 @@ step upload directly, collapsing the last two commands into one.
 - **External testers** need a Beta App Review first, plus a description of
   what to test and a contact email. Review is usually under 24 hours.
 
+## App Store submission
+
+Listing drafts are in `metadata/`. Nothing is sent until someone runs these;
+agents ask the owner first. Preview with:
+
+```bash
+asc metadata plan --app 6792544518 --version 1.0 --dir ./metadata --include localizations,categories,age-rating,review-information
+```
+
+Before submitting:
+
+1. Merge to `main`, so the privacy and support links in the listing open.
+2. Upload a new build (6 or higher) and attach it to version 1.0.
+3. Apply the metadata, then upload the screenshots (6.9″ iPhone and 13″ iPad).
+4. In App Store Connect: price and availability, copyright, content rights
+   (no third-party content), App Privacy → "Data Not Collected" → Publish, and
+   the review contact's name, phone and email.
+5. `asc validate` should report no blockers.
+
+## What to Test — next build
+
+```
+New in this build:
+• The table is redrawn: tiles are no longer stretched, and names, scores and exposed sets stay readable late in a hand, on every iPhone and iPad size.
+• Nearby play recovers by itself when a message is lost, and says clearly when a table closes. The screen stays on while you wait.
+• New Game asks before replacing a saved game.
+• Coach no longer waits on tiles that are already gone.
+• About & Privacy on the main menu.
+
+Please try: long hands with several claims; Host/Join with two or more devices, including the host ending the game from the result screen.
+Nearby play needs the same app build on every device.
+```
+
 ## What to Test — 1.0 (2)
 
 Paste into TestFlight → Test Information → What to Test:

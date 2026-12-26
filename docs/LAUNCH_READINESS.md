@@ -1,5 +1,40 @@
 # Pinoy Mahjong — Launch Readiness Review
 
+## Second review: 27 December 2026 (after build 5, for the App Store release)
+
+Full pass over rules, view model, multiplayer, scene and views, plus crafted
+late-game boards in the simulator and two independent code reviews. The rules
+engine held up: no legality or scoring change, so the wire protocol stays at 3.
+
+| Priority | Finding | Status |
+| --- | --- | --- |
+| P0 | The board was laid out for the safe area but drawn over the whole screen, so every tile was stretched and names, winds, flower counts and exposed sets covered each other late in a hand. | Fixed: `BoardLayout`, tested at eight screen sizes |
+| P0 | Scores of the other players were cut off in the toolbar. | Fixed |
+| P0 | "Wall exhausted" stayed on the next hand's board after a draw. | Fixed |
+| P0 | Nearby play: if the last message before a player's turn was lost, the table froze for good. | Fixed: the host repeats its last step |
+| P0 | A long emoji name crashed Host/Join (MultipeerConnectivity's 63-byte limit). | Fixed |
+| P1 | A delayed move could answer a later claim window. | Fixed: moves carry the live sequence number |
+| P1 | When the host closed the table from the result sheet, peers waited for the next hand forever. | Fixed |
+| P1 | A damaged save could crash on Resume. | Fixed: refused and cleared |
+| P1 | An abandoned move's animation could act on the next game. | Fixed |
+| P1 | The screen could lock mid-game in nearby play, which leaves the table. | Fixed |
+| P1 | New Game replaced a saved game without asking. | Fixed |
+| P2 | Coach promised winning tiles that were all already visible. | Fixed |
+| P2 | Corner index printed over the tile art; face-down tiles nearly invisible; concealed kangs shown face-up while animating. | Fixed |
+| P2 | No privacy policy in the app, no store listing. | Added (About & Privacy, `metadata/`, `docs/support.md`) |
+
+Winning after choosing Pung or Chow on the winning tile is intended and now
+documented in `GAME_RULES.md` §5.
+
+**Still needs a person:** nearby play on real devices and VoiceOver on a real
+device (`device-test-checklist.md`), the house rules in `GAME_RULES.md`
+"Needs owner confirmation", and the App Store Connect steps in
+`testflight-release.md`.
+
+---
+
+## First review
+
 Review date: 1 October 2026. Ships as 1.0 (build 2). Baseline: `main` at `17c2644`, tagged
 `pre-launch-review-2026-10-01` before any change.
 

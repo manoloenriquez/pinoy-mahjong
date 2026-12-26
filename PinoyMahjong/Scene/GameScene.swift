@@ -672,7 +672,7 @@ final class GameScene: SKScene {
                 sprite.name = "human_\(slot.concealedIndex)"
                 if slot == selectedHandTile {
                     // Lift-and-snap: eased pop instead of teleporting up.
-                    let lift = SKAction.moveBy(x: 0, y: 16, duration: 0.09)
+                    let lift = SKAction.moveBy(x: 0, y: layout.selectionLift, duration: 0.09)
                     lift.timingMode = .easeOut
                     sprite.run(lift)
                     sprite.zPosition = 1

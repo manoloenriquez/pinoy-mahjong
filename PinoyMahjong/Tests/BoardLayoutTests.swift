@@ -42,6 +42,10 @@ struct BoardLayoutTests {
             x: 16 * s, y: l.seat(0).handCenter.y - l.humanTile.height / 2,
             width: screen.width - 32 * s, height: l.humanTile.height
         )))
+        items.append(("raised tile", CGRect(
+            x: screen.width - l.insets.right - l.actionBarTrailingPadding - 60,
+            y: l.humanHandTop, width: l.humanTile.width, height: l.selectionLift
+        )))
         items.append(("discard button", CGRect(
             x: screen.width - l.insets.right - l.actionBarTrailingPadding - 105,
             y: l.insets.bottom + l.actionBarBottomPadding,
