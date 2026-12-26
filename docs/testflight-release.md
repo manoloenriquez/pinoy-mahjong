@@ -134,7 +134,8 @@ Before submitting:
 
 1. Merge to `main`, so the privacy and support links in the listing open.
 2. Upload a new build (6 or higher) and attach it to version 1.0.
-3. Apply the metadata, then upload the screenshots (6.9″ iPhone and 13″ iPad).
+3. Apply the metadata, then upload the screenshots in `store-screenshots/`
+   (6.9″ iPhone and 13″ iPad).
 4. In App Store Connect: price and availability, copyright, content rights
    (no third-party content), App Privacy → "Data Not Collected" → Publish, and
    the review contact's name, phone and email.
