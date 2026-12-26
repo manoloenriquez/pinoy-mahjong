@@ -48,7 +48,8 @@ struct GameContainerView: View {
             ZStack {
                 SpriteView(scene: scene)
                     .ignoresSafeArea()
-                    .accessibilityIdentifier("game-board")
+                    // BoardAccessibilityOverlay describes the board instead.
+                    .accessibilityHidden(true)
                     .onAppear {
                         scene.updateViewport(
                             size: viewport.size,

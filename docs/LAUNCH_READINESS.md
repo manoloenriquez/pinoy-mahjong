@@ -19,6 +19,7 @@ engine held up: no legality or scoring change, so the wire protocol stays at 3.
 | P1 | An abandoned move's animation could act on the next game. | Fixed |
 | P1 | The screen could lock mid-game in nearby play, which leaves the table. | Fixed |
 | P1 | New Game replaced a saved game without asking. | Fixed |
+| P1 | VoiceOver read every loose label on the board ("花×6", "N") besides the proper descriptions. The claim buttons could also be unreachable in the UI test on iPad; that has not recurred. | Fixed: the raw SpriteKit view is hidden from accessibility |
 | P2 | Coach promised winning tiles that were all already visible. | Fixed |
 | P2 | Corner index printed over the tile art; face-down tiles nearly invisible; concealed kangs shown face-up while animating. | Fixed |
 | P2 | No privacy policy in the app, no store listing. | Added (About & Privacy, `metadata/`, `docs/support.md`) |

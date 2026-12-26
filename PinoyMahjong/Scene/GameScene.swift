@@ -86,6 +86,13 @@ final class GameScene: SKScene {
     // MARK: - Scene lifecycle
 
     override func didMove(to view: SKView) {
+        // SpriteKit publishes every label node ("花×6", "N") to VoiceOver and
+        // the view itself as covering all the buttons. The board is described
+        // by BoardAccessibilityOverlay instead.
+        // SwiftUI resets the hidden flag on the view, so empty both levels.
+        view.accessibilityElements = []
+        accessibilityElements = []
+        accessibilityElementsHidden = true
         backgroundColor = SKColor(red: 0.09, green: 0.30, blue: 0.22, alpha: 1)
         // Fixed design space + aspectFit: on iPad the whole board (and its
         // tiles) scales up to fit the wider screen; letterbox bars blend with
