@@ -2,7 +2,7 @@
 
 Offline Filipino (Pinoy) mahjong for iOS 17+: play three bots solo or friends nearby (MultipeerConnectivity, no internet), standard 16-tile rules (5 sets + 1 pair, `17 + kangCount` winning hand), save/resume, session scoreboard, an in-app How to Play course and an optional coach. Swift 6, SwiftUI chrome over a SpriteKit board.
 
-- **Rules:** `docs/GAME_RULES.md` is the canonical rules reference (and lists the house-rule choices that need owner confirmation).
+- **Rules:** `docs/GAME_RULES.md` is the canonical rules reference (and lists the house-rule choices, with sources).
 - **Launch status:** `docs/LAUNCH_READINESS.md` (audit, fixes, backlog); `docs/testflight-release.md` (shipping); `docs/device-test-checklist.md` (physical multiplayer pass).
 
 ## Structure

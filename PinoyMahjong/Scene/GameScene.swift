@@ -910,7 +910,7 @@ final class GameScene: SKScene {
                 SeatNames.name(for: seat),
                 fontName: "AvenirNext-DemiBold",
                 fontSize: 12 * bs,
-                maxWidth: 80 * bs
+                maxWidth: layout.nameMaxWidth
             ))
             nameLabel.fontName = "AvenirNext-DemiBold"
             nameLabel.fontSize = 12 * bs
@@ -936,10 +936,10 @@ final class GameScene: SKScene {
             // Current-turn highlight: a pulsing ring around the acting seat's badge.
             let isFinished = if case .finished = state.phase { true } else { false }
             if seat == state.turn, !isFinished {
-                let ring = SKShapeNode(circleOfRadius: 15 * bs)
+                let ring = SKShapeNode(circleOfRadius: layout.turnRingRadius)
                 ring.strokeColor = SKColor(red: 1, green: 0.85, blue: 0.3, alpha: 0.9)
                 ring.lineWidth = 2.5
-                ring.position = CGPoint(x: f.badgePosition.x, y: f.badgePosition.y + 5 * bs)
+                ring.position = layout.turnRingCenter(offset(of: seat))
                 pulse(ring, .sequence([
                     .scale(to: 1.2, duration: 0.5),
                     .scale(to: 1.0, duration: 0.5),

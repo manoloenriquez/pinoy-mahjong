@@ -46,7 +46,9 @@ struct GameContainerView: View {
             )
 
             ZStack {
-                SpriteView(scene: scene)
+                // Transparent until its first frame: SpriteKit's grey view
+                // flashed when a table opened. The felt colour is behind it.
+                SpriteView(scene: scene, options: [.shouldCullNonVisibleNodes, .allowsTransparency])
                     .ignoresSafeArea()
                     // BoardAccessibilityOverlay describes the board instead.
                     .accessibilityHidden(true)
@@ -148,6 +150,7 @@ struct GameContainerView: View {
                         .background(.black.opacity(0.35), in: Capsule())
                         .foregroundStyle(.white)
                 }
+                .fixedSize()
 
                 // Hand sort control — the active mode is always visible.
                 Button {
@@ -160,6 +163,7 @@ struct GameContainerView: View {
                         .background(.black.opacity(0.35), in: Capsule())
                         .foregroundStyle(.white)
                 }
+                .fixedSize()
                 .accessibilityLabel("Sort hand")
                 .accessibilityValue(viewModel.sortMode.label)
 
@@ -176,6 +180,7 @@ struct GameContainerView: View {
                         .background(.black.opacity(0.35), in: Capsule())
                         .foregroundStyle(.white)
                 }
+                .fixedSize()
                 .accessibilityLabel("Game speed")
                 .accessibilityValue(viewModel.speed.label)
 
@@ -207,8 +212,9 @@ struct GameContainerView: View {
                         .foregroundStyle(.white)
                 }
                 .accessibilityLabel("Help and coach")
+                .fixedSize()
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 // Running session tally.
                 HStack(spacing: 10) {
@@ -230,8 +236,9 @@ struct GameContainerView: View {
                 .padding(.vertical, 7)
                 .background(.black.opacity(0.35), in: Capsule())
                 .foregroundStyle(.white.opacity(0.9))
+                .layoutPriority(1)
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 Button {
                     showsDiscardLog.toggle()
@@ -245,26 +252,37 @@ struct GameContainerView: View {
                         .background(showsDiscardLog ? .white.opacity(0.25) : .black.opacity(0.35), in: Capsule())
                         .foregroundStyle(.white)
                 }
+                .fixedSize()
                 .accessibilityLabel("Discard log")
                 .accessibilityValue(showsDiscardLog ? "Open" : "Closed")
 
                 if viewModel.isHumanTurn {
                     Text("Your turn")
+                        .fixedSize()
                         .font(.footnote.bold())
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                         .background(.yellow.opacity(0.85), in: Capsule())
                         .foregroundStyle(.black)
                 } else if let name = viewModel.waitingOnName {
-                    Text("Waiting for \(name)…")
-                        .font(.footnote.bold())
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(.black.opacity(0.35), in: Capsule())
-                        .foregroundStyle(.white.opacity(0.85))
+                    // The names beside the scores come first; this shortens
+                    // to fit what is left (the turn ring shows who too).
+                    ViewThatFits(in: .horizontal) {
+                        Text("Waiting for \(name)…").fixedSize()
+                        Label(name, systemImage: "hourglass").fixedSize()
+                        Image(systemName: "hourglass")
+                    }
+                    .font(.footnote.bold())
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(.black.opacity(0.35), in: Capsule())
+                    .foregroundStyle(.white.opacity(0.85))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Waiting for \(name)")
                 } else {
                     // Keeps the tally centered when the turn chip is absent.
                     Text("Your turn")
+                        .fixedSize()
                         .font(.footnote.bold())
                         .padding(.horizontal, 12)
                         .hidden()

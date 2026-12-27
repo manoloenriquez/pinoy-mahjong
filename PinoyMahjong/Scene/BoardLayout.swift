@@ -32,6 +32,18 @@ struct BoardLayout {
     var riverTile: CGSize { CGSize(width: 21 * scale, height: 28 * scale) }
     var meldTile: CGSize { CGSize(width: 27 * scale, height: 36 * scale) }
 
+    /// The pulsing ring around the wind badge of whoever is acting, and how
+    /// far it reaches at its widest. Names stay outside that reach.
+    var turnRingRadius: CGFloat { 15 * scale }
+    var turnRingReach: CGFloat { turnRingRadius * 1.2 + 1.5 }
+    func turnRingCenter(_ offset: Int) -> CGPoint {
+        let badge = seat(offset).badgePosition
+        return CGPoint(x: badge.x, y: badge.y + 5 * scale)
+    }
+
+    /// Longer player names are shortened to fit this.
+    var nameMaxWidth: CGFloat { 72 * scale }
+
     /// How far a selected tile rises out of the hand.
     var selectionLift: CGFloat { 12 * scale }
 
@@ -73,7 +85,7 @@ struct BoardLayout {
                 meldCenter: CGPoint(x: safeRight - 126 * s, y: max(112 * s, safeBottom + 70 * s)),
                 riverOrigin: CGPoint(x: c.x - 84 * s, y: c.y - 64 * s),
                 rotation: 0,
-                badgePosition: CGPoint(x: safeLeft + 98 * s, y: humanTopEdge + 14 * s),
+                badgePosition: CGPoint(x: safeLeft + 94 * s, y: humanTopEdge + 16 * s),
                 flowerPosition: CGPoint(x: safeLeft + 154 * s, y: humanTopEdge + 5 * s),
                 namePosition: CGPoint(x: safeLeft + 154 * s, y: humanTopEdge + 27 * s)
             )
@@ -87,7 +99,7 @@ struct BoardLayout {
                 // Inboard of the exposed-set lane, which used to cover it.
                 badgePosition: CGPoint(x: safeRight - 122 * s, y: c.y + 20 * s),
                 flowerPosition: CGPoint(x: safeRight - 164 * s, y: c.y + 20 * s),
-                namePosition: CGPoint(x: safeRight - 122 * s, y: c.y + 42 * s)
+                namePosition: CGPoint(x: safeRight - 122 * s, y: c.y + 52 * s)
             )
         case 2:
             return SeatFrame(
@@ -98,7 +110,7 @@ struct BoardLayout {
                 rotation: .pi,
                 badgePosition: CGPoint(x: c.x + 210 * s, y: safeTop - 16 * s),
                 flowerPosition: CGPoint(x: c.x + 256 * s, y: safeTop - 16 * s),
-                namePosition: CGPoint(x: c.x + 210 * s, y: safeTop - 36 * s)
+                namePosition: CGPoint(x: c.x + 210 * s, y: safeTop - 39 * s)
             )
         default:
             return SeatFrame(
@@ -108,7 +120,7 @@ struct BoardLayout {
                 rotation: -.pi / 2,
                 badgePosition: CGPoint(x: safeLeft + 122 * s, y: c.y - 54 * s),
                 flowerPosition: CGPoint(x: safeLeft + 164 * s, y: c.y - 54 * s),
-                namePosition: CGPoint(x: safeLeft + 122 * s, y: c.y - 32 * s)
+                namePosition: CGPoint(x: safeLeft + 122 * s, y: c.y - 22 * s)
             )
         }
     }

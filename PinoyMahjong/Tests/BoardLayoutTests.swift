@@ -74,8 +74,14 @@ struct BoardLayoutTests {
                 .map { l.tileRect(at: l.riverSlot(offset, index: $0), size: l.riverTile, offset: offset) }
                 .reduce(CGRect.null) { $0.union($1) }
             items.append(("river \(offset)", river))
-            items.append(("badge \(offset)", CGRect(x: f.badgePosition.x - 14 * s, y: f.badgePosition.y - 3 * s, width: 28 * s, height: 16 * s)))
-            items.append(("name \(offset)", CGRect(x: f.namePosition.x - 28 * s, y: f.namePosition.y - 7 * s, width: 56 * s, height: 14 * s)))
+            // The turn ring, at the top of its pulse, encloses the badge.
+            let ring = l.turnRingCenter(offset)
+            items.append(("badge \(offset)", CGRect(x: ring.x, y: ring.y, width: 0, height: 0)
+                .insetBy(dx: -l.turnRingReach, dy: -l.turnRingReach)))
+            items.append(("name \(offset)", CGRect(
+                x: f.namePosition.x - l.nameMaxWidth / 2, y: f.namePosition.y - 7 * s,
+                width: l.nameMaxWidth, height: 14 * s
+            )))
             items.append(("flowers \(offset)", CGRect(x: f.flowerPosition.x - 15 * s, y: f.flowerPosition.y - 2 * s, width: 30 * s, height: 13 * s)))
         }
         return items

@@ -7,8 +7,7 @@ disagree, the engine is wrong or this document is stale — fix one of them in
 the same change.
 
 Filipino mahjong is played many ways. Where tables differ, the app keeps the
-behavior it has always had and the variation is listed under
-[Needs owner confirmation](#needs-owner-confirmation).
+version listed under [House rules](#house-rules).
 
 ## 1. Tiles
 
@@ -162,26 +161,37 @@ Engine: `Ambitions`, `Scoring`, `RuleSet.standard.ambitionMarkers`.
 - The last discard of the wall can still be claimed (Win, Pung, Kang is not
   possible — see §6, or Chow).
 
-## Needs owner confirmation
+## House rules
 
-Each item is the current shipped behavior. Changing any of them is a data or
-small engine change; none blocks launch.
+Decided on 27 December 2026, at the owner's request, after comparing the app
+with five published accounts of Filipino mahjong (listed below). There is no
+official rulebook. No rule changed for 1.0.
 
-1. **Honour tiles as Flowers.** All 36 non-suit tiles are Flowers. Some tables
-   play winds and dragons as pung-able honour tiles and only the 8 flowers as
-   bonus tiles.
-2. **No dead wall.** Replacement tiles come from the back of the live wall and
-   the game plays to the last tile. Some tables stop with a reserved tail.
-3. **Claims on the last discard.** Pung and Chow on the final discard are
-   allowed. Some tables allow only Win.
-4. **Dealer-dealt complete hand** scores as Búnot.
-5. **All Up and a tódas win.** The set completed by the claimed winning tile is
-   treated as concealed, so All Up can apply to a tódas win.
-6. **Kang counts as Pung** for All Pung.
-7. **No furiten.** A player may win on a tile they discarded earlier.
-8. **Marker values** (+1 for each ambition) are a simple default.
-9. **Payments.** Markers only; the stored currency-per-marker rate is unused and
-   no payout UI exists. Some tables have losers pay the winner, with the
-   discarder paying for a tódas.
-10. **Jokers, siete pares, 13/16-flower bonuses, jai-alái pot, dice doubles**
-    are out of scope.
+| Choice in this app | What the sources say |
+| --- | --- |
+| **Winds and dragons are Flowers** (36 in all) | All agree. |
+| **No dead wall:** replacements come from the back of the wall, and play runs to the last tile | Agrees. The "flower wall" is the back end of the same wall, and a hand is drawn when the tiles run out. |
+| **The dealer stays** after winning, otherwise the deal passes to the next seat | Most agree. Two have the last winner start the next hand. None says what happens after a draw; the app keeps the dealer. |
+| **Búnot 2, tódas 1** | Agrees with the jai-alái count (one marker for a win, two for búnot) and with búnot paying double. |
+| **All Up can apply to a tódas win** | "None of your tiles are declared" before the win; the app follows that. |
+| **A Kang counts as a Pung** for All Pung | Agrees. |
+| **Pung and Chow on the last discard** are allowed | Not covered. |
+| **You may win on a tile you discarded earlier** | None mentions a restriction. |
+| **A dealt-complete dealer hand** scores as Búnot (2) | Some add a bonus (*bisaklat*). |
+| **Every ambition is +1** | A simplification. Most pay more for Escalera than for All Chow, All Pung or All Up, but the amounts differ. |
+| **Markers only, nobody pays** | Tables usually play for money, with the discarder paying double. The app has no betting, on purpose. |
+
+Not in 1.0: **siete pares** (seven pairs plus a set), flush, before the fifth,
+thirteen flowers, wait bonuses (single, back to back, *paningit*), all down,
+instant Kang payments, jokers, the jai-alái pot and dice doubles.
+
+**Siete pares is the first rule to add after 1.0:** every source below lists it
+as a second winning shape. It was left out of 1.0 because it changes win
+detection, claims, scoring, the bots, the coach, the lessons and the nearby-play
+protocol version together. The in-app glossary says it does not win here.
+
+Sources: [Mahjong Pros](https://mahjongpros.com/blogs/mahjong-rules-and-scoring-tables/official-filipino-mahjong-rules),
+[Mahjongero](https://mahjongero.com/2020/09/26/mahjong-as-we-play-it/),
+[Mahjong Tayo](https://www.mahjongtayo.com/filipino-mahjong-scoring),
+[How to Play Filipino Mahjong (2010)](https://gingsbrain.blogspot.com/2010/10/how-to-play-filipino-mahjong.html),
+[Pinoy Mahjong guide](https://pinoy-mahjong.pages.dev/how-to-play-filipino-mahjong).

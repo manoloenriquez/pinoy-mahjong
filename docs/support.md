@@ -13,6 +13,10 @@
 3. Turn on Wi-Fi or Bluetooth on both devices and stay close together. No
    internet connection is needed.
 
+**Why can't I win with seven pairs (siete pares)?** House rules differ from
+table to table. This app plays one version: a winning hand is always five sets
+and a pair. **How to Play → Scoring** lists everything that counts.
+
 **A player dropped out.** A bot takes over their seat. Leaving the app counts
 as leaving the table, and a table can't continue without its host.
 

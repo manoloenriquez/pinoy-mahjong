@@ -393,6 +393,8 @@ enum HowToPlayContent {
                 (term: "Chow", meaning: "A run of three in one suit, e.g. 4-5-6 Sticks."),
                 (term: "Pung", meaning: "Three identical tiles."),
                 (term: "Kang", meaning: "Four identical tiles; draws a replacement."),
+                (term: "Secret", meaning: "Another name for a concealed Kang."),
+                (term: "Sagása", meaning: "Another name for upgrading a claimed Pung to a Kang."),
                 (term: "Pair (eyes)", meaning: "Two identical tiles; every winning hand has one."),
                 (term: "Escalera", meaning: "1-2-3, 4-5-6 and 7-8-9 in one suit."),
                 (term: "Flower", meaning: "A bonus tile set aside and replaced; never part of a hand."),
@@ -400,6 +402,7 @@ enum HowToPlayContent {
                 (term: "River", meaning: "The row of a player's discards."),
                 (term: "Balls · Sticks · Characters", meaning: "The three suits (dots, bamboo, crak)."),
                 (term: "Waiting", meaning: "One tile away from winning. The coach tells you which tiles you need."),
+                (term: "Siete Pares", meaning: "Seven pairs plus one set. Many tables play it, but it does not win in this app: you need five sets and a pair."),
             ]),
         ]),
     ]

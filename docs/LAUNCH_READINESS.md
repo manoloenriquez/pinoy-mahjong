@@ -24,13 +24,19 @@ engine held up: no legality or scoring change, so the wire protocol stays at 3.
 | P2 | Corner index printed over the tile art; face-down tiles nearly invisible; concealed kangs shown face-up while animating. | Fixed |
 | P2 | No privacy policy in the app, no store listing. | Added (About & Privacy, `metadata/`, `docs/support.md`) |
 
+A two-simulator nearby game on 27 December (a full hand, the next deal, the host
+vanishing, then a joiner vanishing) gave both devices the same result and
+recovered from both exits. It also showed three display bugs, all fixed: the
+"Waiting for…" chip shortened every name in the score bar to "…", the turn ring
+crossed opponents' names, and the table flashed grey as it opened.
+
 Winning after choosing Pung or Chow on the winning tile is intended and now
 documented in `GAME_RULES.md` §5.
 
 **Still needs a person:** nearby play on real devices and VoiceOver on a real
-device (`device-test-checklist.md`), the house rules in `GAME_RULES.md`
-"Needs owner confirmation", and the App Store Connect steps in
-`testflight-release.md`.
+device (`device-test-checklist.md`), and the App Store Connect steps in
+`testflight-release.md`. The house rules were settled on 27 December; see
+`GAME_RULES.md` "House rules".
 
 ---
 
@@ -106,9 +112,8 @@ rotation.
 
 Defects found and fixed: items 3 and 4 above.
 
-Variations that need owner confirmation are listed in `docs/GAME_RULES.md`
-§ "Needs owner confirmation" (none of them block launch; each is the existing
-behavior, documented rather than changed).
+House-rule choices are listed in `docs/GAME_RULES.md` § "House rules" (each is
+the existing behavior, documented rather than changed).
 
 ## Game mechanics audit
 
