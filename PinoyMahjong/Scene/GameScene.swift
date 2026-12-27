@@ -119,6 +119,17 @@ final class GameScene: SKScene {
         }
     }
 
+    /// Called once the board is on screen (the third update, since the first
+    /// frame is still on its way to the display when it finishes updating).
+    var onFirstFrames: (() -> Void)?
+    private var framesFinished = 0
+
+    override func didFinishUpdate() {
+        guard framesFinished < 3 else { return }
+        framesFinished += 1
+        if framesFinished == 3 { onFirstFrames?() }
+    }
+
     // MARK: - Zoom gestures
 
     private func installGestures(on view: SKView) {

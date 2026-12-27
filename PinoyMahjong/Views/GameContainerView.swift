@@ -14,6 +14,7 @@ struct GameContainerView: View {
 
     @Bindable var viewModel: GameViewModel
     @State private var scene = GameScene(size: CGSize(width: 852, height: 393))
+    @State private var boardDrawn = false
     @State private var showsDiscardLog = false
     @State private var confirmHostQuit = false
     @State private var showsHowToPlay = false
@@ -46,13 +47,12 @@ struct GameContainerView: View {
             )
 
             ZStack {
-                // Transparent until its first frame: SpriteKit's grey view
-                // flashed when a table opened. The felt colour is behind it.
-                SpriteView(scene: scene, options: [.shouldCullNonVisibleNodes, .allowsTransparency])
+                SpriteView(scene: scene)
                     .ignoresSafeArea()
                     // BoardAccessibilityOverlay describes the board instead.
                     .accessibilityHidden(true)
                     .onAppear {
+                        scene.onFirstFrames = { boardDrawn = true }
                         scene.updateViewport(
                             size: viewport.size,
                             top: viewport.top,
@@ -69,6 +69,14 @@ struct GameContainerView: View {
                         }
                         viewModel.attachRenderer(scene)
                     }
+
+                // SpriteKit shows a plain grey view until it has drawn, which
+                // flashed every time a table opened.
+                if !boardDrawn {
+                    Color(red: 0.09, green: 0.30, blue: 0.22)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
 
                 // VoiceOver's view of the pixel board; touch passes through.
                 BoardAccessibilityOverlay(viewModel: viewModel)
