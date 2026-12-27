@@ -58,8 +58,15 @@ final class GameViewModel {
     /// Set once per hand when the outcome lands, so bookkeeping never runs twice.
     private var outcomeRecorded = false
 
-    var hasSavedSession: Bool {
-        SessionStore.hasSession
+    /// Whether the menu should offer Resume. Cached on purpose:
+    /// `SessionStore.hasSession` decodes the file to prove it is resumable,
+    /// and the menu reads this on every layout pass (twice per pass under
+    /// ViewThatFits, and on every keystroke in the name field), so it is
+    /// refreshed only at the points that can change the answer.
+    private(set) var hasSavedSession = SessionStore.hasSession
+
+    private func refreshSavedSessionFlag() {
+        hasSavedSession = SessionStore.hasSession
     }
 
     /// Claim prompt shown to the human during a claim window.
@@ -123,11 +130,20 @@ final class GameViewModel {
 
     /// Beginner mode: the coach recommends moves and drops one-time tips.
     /// UI preference (UserDefaults), display-only, default off.
-    private(set) var coachEnabled = UserDefaults.standard.bool(forKey: "coachEnabled")
+    private(set) var coachMode = CoachMode.load()
+    var coachEnabled: Bool { coachMode != .off }
+    /// Hints mode: the player tapped "Show me" for the current decision.
+    /// Reset whenever new advice lands.
+    private(set) var coachRevealed = false
+    /// Whether the coach's specific pick (tile ring, 🎓 mark, headline) shows.
+    var coachShowsPick: Bool { coachMode == .full || coachRevealed }
     /// Current recommendation for the human's pending decision.
     private(set) var coachAdvice: CoachAdvice?
     /// One-time beginner tip accompanying the advice, when one is due.
     private(set) var coachTip: String?
+    /// The tip's key, held until a view reports the tip was actually shown
+    /// (`coachTipShown`) — only then is it retired in UserDefaults.
+    private var pendingTipKey: String?
 
     /// The newest settled discard on the board (the persistent marker).
     /// Display state reconstructed from events, never part of GameState. When
@@ -200,7 +216,18 @@ final class GameViewModel {
     private var remoteWaiter: (seat: Seat, continuation: CheckedContinuation<Action?, Never>)?
     /// Host: one early proposal held until the loop reaches that seat's turn
     /// (the peer's input unlocks before the host's animation finishes).
-    private var bufferedProposal: (peerID: String, seat: Seat, action: Action)?
+    private var bufferedProposal: (peerID: String, seat: Seat, action: Action, seq: Int)?
+    /// Host: the newest sequenced step, exactly as broadcast. Sends are best
+    /// effort, and a peer that misses one has no way to know: the host then
+    /// waits for a move from a player who is looking at an older table. So
+    /// the host repeats this until the next step replaces it. Peers that have
+    /// it ignore the duplicate; one that doesn't applies it, or sees a gap
+    /// and asks for a resync.
+    private var lastStep: NetMessage?
+    /// Host: peers not heard from yet, which may have missed `.start`.
+    private var silentPeers: Set<String> = []
+    private var hostHeartbeat: Task<Void, Never>?
+    static let heartbeatSeconds: Double = 4
     /// Peer: liveness guard for the one-shot `awaitingCommit`/`resyncPending`
     /// flags — a silently dropped send must never freeze input forever.
     private var netWatchdog: Task<Void, Never>?
@@ -211,6 +238,22 @@ final class GameViewModel {
     private var disconnectNoticeExpiry: Task<Void, Never>?
     /// Peer: set when the host ends or drops the session; UI alerts and exits.
     private(set) var multiplayerEnded: String?
+    /// The table ended once the hand was already decided, so the result sheet
+    /// (up, or about to be) carries the news. Otherwise an alert does. One or
+    /// the other: iOS can't present an alert from underneath a sheet.
+    private var endedWithResult = false
+    var showsResultSheet: Bool { outcome != nil && (multiplayerEnded == nil || endedWithResult) }
+    var showsEndedAlert: Bool { multiplayerEnded != nil && !endedWithResult }
+
+    private func endMultiplayer(reason: String) {
+        // The first reason wins: a host that quits says so and then also
+        // drops the connection.
+        guard multiplayerEnded == nil else { return }
+        multiplayerEnded = reason
+        // While a resync is pending the finish is unverified, and with the
+        // host gone it always will be: no sheet is coming.
+        endedWithResult = if case .finished = state?.phase { !resyncPending } else { false }
+    }
 
     var isMultiplayer: Bool {
         if case .solo = role { false } else { true }
@@ -248,10 +291,7 @@ final class GameViewModel {
     private func buildControls(for difficulty: Difficulty) {
         var controls: [Seat: SeatControl] = [localSeat: .localHuman]
         for seat in Seat.allCases where seat != localSeat {
-            controls[seat] = .bot(BotPlayer(
-                aggressiveness: difficulty.botAggressiveness,
-                skill: difficulty.botSkill
-            ))
+            controls[seat] = .bot(difficulty.makeBot())
         }
         self.controls = controls
         SeatNames.configure(localSeat: localSeat, names: SeatNames.defaultNames(localSeat: localSeat))
@@ -259,21 +299,28 @@ final class GameViewModel {
 
     // MARK: - Derived UI state
 
+    /// Solo/host input lock: set the moment the local player commits a move,
+    /// cleared once the engine has applied it (or the attempt failed or was
+    /// cancelled). Without it a second tap that lands before the commit task
+    /// starts would still see the old phase and replace the first move.
+    private(set) var humanActionInFlight = false
+
     var isHumanTurn: Bool {
         // `awaitingCommit` locks a peer's input between sending a proposal
         // and the host's answer; it is always false on solo/host.
-        if case .readyToDiscard(let seat) = state?.phase { seat == localSeat && !awaitingCommit } else { false }
+        guard !humanActionInFlight else { return false }
+        if case .readyToDiscard(let seat) = state?.phase { return seat == localSeat && !awaitingCommit } else { return false }
     }
 
     var humanCanDeclareWin: Bool {
         // `!awaitingCommit` matches isHumanTurn: a peer's proposal in flight
         // locks all inputs, or a double-tap turns into a spurious resync.
-        guard let state, !awaitingCommit else { return false }
+        guard let state, !awaitingCommit, !humanActionInFlight else { return false }
         return Reducer.legalActions(in: state, for: localSeat, rules: rules).contains(.declareWin)
     }
 
     var humanKangOptions: [Tile] {
-        guard let state, !awaitingCommit else { return [] }
+        guard let state, !awaitingCommit, !humanActionInFlight else { return [] }
         return Reducer.legalActions(in: state, for: localSeat, rules: rules).compactMap {
             if case .declareKang(let tile) = $0 { tile } else { nil }
         }
@@ -331,25 +378,21 @@ final class GameViewModel {
         beginPlayIfReady()
     }
 
-    /// Deals the next hand of the session: máno keeps the deal on a win, the
-    /// deal passes right on any loss, and (flagged simplification) the dealer
-    /// keeps the deal on a drawn hand. Round wind advances every four passes.
+    /// Deals the next hand of the session. Dealer retention and round-wind
+    /// rotation are engine policy (`HandRotation`), not decided here.
     /// Host-only in multiplayer — peers wait for the `.nextHand` message.
     func startNextHand(seed: UInt64 = UInt64.random(in: .min ... .max)) {
         guard !isPeer else { return }
         guard let finished = state, case .finished(let result) = finished.phase else { return }
         cancelLoop()
 
-        var dealer = finished.dealer
-        if case .won(let winner, _, _) = result, winner != finished.dealer {
-            dealer = finished.dealer.next
-            dealPasses += 1
-        }
-        let winds: [Seat] = [.east, .south, .west, .north]
-        let roundWind = winds[(dealPasses / 4) % 4]
+        let rotation = HandRotation.next(after: result, dealer: finished.dealer, dealPasses: dealPasses)
+        dealPasses = rotation.dealPasses
+        let dealer = rotation.dealer
+        let roundWind = rotation.roundWind
 
         if case .host(let transport) = role {
-            transport.broadcast(.nextHand(seed: seed, dealer: dealer, roundWind: roundWind, seq: netSeq))
+            broadcastStep(.nextHand(seed: seed, dealer: dealer, roundWind: roundWind, seq: netSeq), over: transport)
             netSeq += 1
         }
         beginNextHand(seed: seed, dealer: dealer, roundWind: roundWind)
@@ -381,6 +424,8 @@ final class GameViewModel {
     func resumeSavedSession() {
         PerformanceTrace.beginStartup(.resume)
         guard let session = SessionStore.load() else {
+            // Unreadable file: the store has already deleted it.
+            hasSavedSession = false
             PerformanceTrace.cancelStartup()
             return
         }
@@ -412,6 +457,8 @@ final class GameViewModel {
         sessionDifficulty = session.difficulty
         buildControls(for: sessionDifficulty)
         state = session.game
+        humanPendingClaim = submittedClaim(in: session.game)
+        claimLostNotice = nil
         if case .finished(let result) = session.game.phase {
             // Saved right at a hand boundary: reopen the result sheet.
             outcomeRecorded = true
@@ -461,10 +508,7 @@ final class GameViewModel {
                     remoteHumanSeats.insert(seat)
                 }
             case .bot(let name):
-                controls[seat] = .bot(BotPlayer(
-                    aggressiveness: difficulty.botAggressiveness,
-                    skill: difficulty.botSkill
-                ))
+                controls[seat] = .bot(difficulty.makeBot())
                 names[seat] = name
             }
         }
@@ -503,6 +547,7 @@ final class GameViewModel {
         clearCoach()
         sessionDifficulty = difficulty
         state = GameState.newGame(seed: config.seed, rules: rules)
+        if isHost { startHostHeartbeat(config: config, transport: transport) }
         beginPlayIfReady()
     }
 
@@ -525,6 +570,11 @@ final class GameViewModel {
         netWatchdog = nil
         disconnectNotice = nil
         multiplayerEnded = nil
+        endedWithResult = false
+        hostHeartbeat?.cancel()
+        hostHeartbeat = nil
+        lastStep = nil
+        silentPeers = []
     }
 
     // MARK: - Multiplayer message handling
@@ -542,7 +592,8 @@ final class GameViewModel {
 
     private func handleNetAsHost(_ message: NetMessage, from peerID: String) {
         switch message {
-        case .propose(let action, _):
+        case .propose(let action, let seq):
+            silentPeers.remove(peerID)
             func reject() {
                 transport?.send(.rejected(seq: netSeq, reason: "Illegal or stale move"), to: peerID)
             }
@@ -557,7 +608,9 @@ final class GameViewModel {
                 reject()
                 return
             }
-            guard GameRunner.actingSeat(in: state) == seat,
+            // `seq` names the position this move answers. Without the check a
+            // delayed Pass could answer a later claim window.
+            guard seq == netSeq, GameRunner.actingSeat(in: state) == seat,
                   case .applied = Reducer.apply(action, to: state, rules: rules) else {
                 reject()
                 return
@@ -571,10 +624,11 @@ final class GameViewModel {
                 // own animation STARTS — a quick move legitimately arrives
                 // early. Hold it for `remoteAction` instead of rejecting a
                 // legal move into a gratuitous resync.
-                bufferedProposal = (peerID: peerID, seat: seat, action: action)
+                bufferedProposal = (peerID: peerID, seat: seat, action: action, seq: seq)
             }
 
         case .resyncRequest:
+            silentPeers.remove(peerID)
             sendResync(to: peerID)
 
         default:
@@ -583,6 +637,9 @@ final class GameViewModel {
     }
 
     private func handleNetAsPeer(_ message: NetMessage, from peerID: String) {
+        // Data and disconnects arrive on separate callbacks, so a snapshot can
+        // land after the table closed and wipe the result that says so.
+        guard multiplayerEnded == nil else { return }
         guard peerID == hostPeerID else { return }
         switch message {
         case .commit(let action, let seq, let checksum):
@@ -601,18 +658,36 @@ final class GameViewModel {
             applySnapshot(snapshot)
 
         case .seatDropped(let seat, let name):
-            controls[seat] = .bot(BotPlayer(
-                aggressiveness: sessionDifficulty.botAggressiveness,
-                skill: sessionDifficulty.botSkill
-            ))
+            controls[seat] = .bot(sessionDifficulty.makeBot())
             remoteHumanSeats.remove(seat)
-            showDisconnectNotice("\(name) disconnected — a bot takes over")
+            showDisconnectNotice("\(name) left — a bot plays their seat")
 
         case .gameEnded(let reason):
-            multiplayerEnded = reason
+            endMultiplayer(reason: reason)
 
         default:
             break
+        }
+    }
+
+    private func broadcastStep(_ step: NetMessage, over transport: any GameTransport) {
+        lastStep = step
+        transport.broadcast(step)
+    }
+
+    private func startHostHeartbeat(config: GameConfig, transport: any GameTransport) {
+        silentPeers = Set(peerSeats.keys)
+        hostHeartbeat = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(Self.heartbeatSeconds))
+                guard !Task.isCancelled, let self else { return }
+                for peerID in self.silentPeers {
+                    transport.send(.start(config), to: peerID)
+                }
+                if let step = self.lastStep {
+                    transport.broadcast(step)
+                }
+            }
         }
     }
 
@@ -625,23 +700,22 @@ final class GameViewModel {
             // All session members see each other; only losing the HOST ends
             // the game (fellow peers dropping is the host's problem).
             if peerID == hostPeerID {
-                multiplayerEnded = "The host disconnected."
+                // The host always sits East.
+                endMultiplayer(reason: "Lost connection to \(SeatNames.name(for: .east))'s table. Nearby play can't continue without the host.")
             }
 
         case .host:
             guard let seat = peerSeats[peerID] else { return }
             peerSeats[peerID] = nil
+            silentPeers.remove(peerID)
             remoteHumanSeats.remove(seat)
             if bufferedProposal?.peerID == peerID {
                 bufferedProposal = nil
             }
             let name = SeatNames.name(for: seat)
-            controls[seat] = .bot(BotPlayer(
-                aggressiveness: sessionDifficulty.botAggressiveness,
-                skill: sessionDifficulty.botSkill
-            ))
+            controls[seat] = .bot(sessionDifficulty.makeBot())
             transport?.broadcast(.seatDropped(seat: seat, name: name))
-            showDisconnectNotice("\(name) disconnected — a bot takes over")
+            showDisconnectNotice("\(name) left — a bot plays their seat")
             // If the loop is suspended waiting on that player, wake it — it
             // re-reads the controls and lets the bot act.
             if let waiter = remoteWaiter, waiter.seat == seat {
@@ -681,13 +755,18 @@ final class GameViewModel {
                 // Never animate a commit over the opening deal.
                 if let dealTask = loopTask {
                     await dealTask.value
+                    // A snapshot replaced the queue while we waited.
+                    guard !Task.isCancelled else { return }
                 }
                 awaitingCommit = false
                 let applied = await applyAndAnimate(action)
+                guard !Task.isCancelled else { return }
                 guard applied, let state, MessageCodec.checksum(of: state) == checksum else {
                     // Diverged (or the host is on a different page): stop
                     // applying and let the authoritative snapshot rebuild us.
                     applyQueue.removeAll()
+                    // No host left to repair us, so no result sheet either.
+                    endedWithResult = false
                     requestResync()
                     break drain
                 }
@@ -695,6 +774,12 @@ final class GameViewModel {
                     recordOutcomeIfNeeded()
                 }
             case .nextHand(let seed, let dealer, let roundWind):
+                // A hand dealt just before the table closed would clear the
+                // result that carries the news.
+                guard multiplayerEnded == nil else {
+                    applyQueue.removeAll()
+                    break drain
+                }
                 beginNextHand(seed: seed, dealer: dealer, roundWind: roundWind)
             }
         }
@@ -778,6 +863,7 @@ final class GameViewModel {
         applyQueue.removeAll()
         commitLog.reset(nextSeq: snapshot.nextSeq)
         state = snapshot.state
+        humanPendingClaim = submittedClaim(in: snapshot.state)
         markers = snapshot.markers
         handsPlayed = snapshot.handsPlayed
         dealPasses = snapshot.dealPasses
@@ -825,6 +911,9 @@ final class GameViewModel {
             if animateDeal {
                 self.renderer?.updateDisplay(self.boardDisplay)
                 await self.renderer?.presentDeal(state)
+                // Replaced mid-deal (a move, a snapshot, quitting): whoever
+                // cancelled this task owns the table now.
+                guard !Task.isCancelled else { return }
             } else {
                 self.syncRenderer()
             }
@@ -850,12 +939,13 @@ final class GameViewModel {
             discardLog: discardLog,
             difficulty: sessionDifficulty
         ))
+        hasSavedSession = true
     }
 
-    func quitToMenu() {
+    func quitToMenu(hostEndReason: String = "The host ended the game.") {
         if case .host(let transport) = role {
             // Best effort — peers also detect the session drop itself.
-            transport.broadcast(.gameEnded(reason: "The host ended the game."))
+            transport.broadcast(.gameEnded(reason: hostEndReason))
         }
         cancelLoop()
         teardownMultiplayer()
@@ -865,11 +955,23 @@ final class GameViewModel {
         selectedHandTile = nil
         claimPrompt = nil
         clearCoach()
+        refreshSavedSessionFlag()
+    }
+
+    /// Backgrounding is a disconnect in multiplayer (FR-MP-12): iOS suspends
+    /// the MultipeerConnectivity session anyway, so leave explicitly and
+    /// cleanly — the host tells its peers, a peer's departure converts its
+    /// seat to a bot — instead of letting the table find out by timeout.
+    /// Solo games are saved after every committed action; nothing to do.
+    func handleAppBackgrounded() {
+        guard isMultiplayer else { return }
+        quitToMenu(hostEndReason: "The host left the table.")
     }
 
     private func cancelLoop() {
         loopTask?.cancel()
         loopTask = nil
+        humanActionInFlight = false
         claimContinuation?.resume(returning: .pass)
         claimContinuation = nil
         remoteWaiter?.continuation.resume(returning: nil)
@@ -901,12 +1003,22 @@ final class GameViewModel {
         selectSpeed(speed.next)
     }
 
-    func toggleCoach() {
-        coachEnabled.toggle()
-        UserDefaults.standard.set(coachEnabled, forKey: "coachEnabled")
-        if !coachEnabled {
+    func selectCoachMode(_ mode: CoachMode) {
+        coachMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: CoachMode.storageKey)
+        if mode == .off {
             clearCoach()
+            syncRenderer() // drops the suggested-tile ring
+        } else if state != nil {
+            scheduleCoachAdvice()
         }
+    }
+
+    /// Hints mode: reveal the specific recommendation for this decision.
+    func revealCoachPick() {
+        guard coachMode == .hints, coachAdvice != nil else { return }
+        coachRevealed = true
+        syncRenderer()
     }
 
     private var coachTask: Task<Void, Never>?
@@ -915,7 +1027,28 @@ final class GameViewModel {
         coachTask?.cancel()
         coachTask = nil
         coachAdvice = nil
+        coachRevealed = false
         coachTip = nil
+        pendingTipKey = nil
+    }
+
+    /// Views call this the moment a tip renders. Retiring a tip here (not
+    /// when it was computed) is what guarantees every beginner tip is seen
+    /// exactly once — the claim-window tips, for instance, are computed while
+    /// the full coach card is hidden and only render inside the claim prompt.
+    func coachTipShown() {
+        guard let key = pendingTipKey else { return }
+        var seen = UserDefaults.standard.stringArray(forKey: "coachTipsSeen") ?? []
+        if !seen.contains(key) {
+            seen.append(key)
+            UserDefaults.standard.set(seen, forKey: "coachTipsSeen")
+        }
+        pendingTipKey = nil
+    }
+
+    /// Forget which tips have been shown so they all appear again.
+    func resetCoachTips() {
+        UserDefaults.standard.removeObject(forKey: "coachTipsSeen")
     }
 
     /// Fire-and-forget advice computation: the turn and the claim prompt never
@@ -947,13 +1080,21 @@ final class GameViewModel {
             Coach.advise(state: state, seat: seat, rules: rules)
         }.value
         guard !Task.isCancelled, self.state == state else { return }
+        if advice != coachAdvice { coachRevealed = false }
         coachAdvice = advice
-        coachTip = dueTip(for: state, advice: advice)
+        if let tip = dueTip(for: state, advice: advice) {
+            coachTip = tip.text
+            pendingTipKey = tip.key
+        } else {
+            coachTip = nil
+            pendingTipKey = nil
+        }
         syncRenderer()
     }
 
-    /// Serves each beginner tip exactly once, keyed in UserDefaults.
-    private func dueTip(for state: GameState, advice: CoachAdvice?) -> String? {
+    /// The beginner tip due for this decision, if its key hasn't been seen.
+    /// Pure lookup — nothing is marked seen until `coachTipShown()`.
+    private func dueTip(for state: GameState, advice: CoachAdvice?) -> (key: String, text: String)? {
         guard advice != nil else { return nil }
         let key: String
         if case .awaitingClaims = state.phase {
@@ -965,15 +1106,34 @@ final class GameViewModel {
         } else {
             key = "goal"
         }
-        var seen = UserDefaults.standard.stringArray(forKey: "coachTipsSeen") ?? []
+        let seen = UserDefaults.standard.stringArray(forKey: "coachTipsSeen") ?? []
         guard !seen.contains(key), let text = CoachPhrases.tips[key] else { return nil }
-        seen.append(key)
-        UserDefaults.standard.set(seen, forKey: "coachTipsSeen")
-        return text
+        return (key, text)
+    }
+
+    /// The human hand in display order — the same slots the scene draws.
+    var handSlots: [HandTileSlot] {
+        guard let state else { return [] }
+        return HandPresentation.slots(
+            concealed: state[localSeat].concealed,
+            drawnIndex: lastDrawnTileIndex,
+            sortMode: sortMode
+        )
+    }
+
+    /// Selection only — never discards. The accessibility overlay's
+    /// adjustable "Your hand" element steps through slots with this;
+    /// `tileTapped` keeps its tap-twice-to-discard semantics.
+    func selectHandSlot(_ slot: HandTileSlot) {
+        guard isHumanTurn, handSlots.contains(slot) else { return }
+        selectedHandTile = slot
+        syncRenderer()
     }
 
     func tileTapped(_ slot: HandTileSlot) {
-        guard isHumanTurn else { return }
+        // The board can still be animating the previous hand; ignore taps on
+        // tiles that have already left it.
+        guard isHumanTurn, handSlots.contains(slot) else { return }
         if selectedHandTile == slot {
             confirmDiscard()
         } else {
@@ -1045,10 +1205,18 @@ final class GameViewModel {
             proposeToHost(action)
             return
         }
+        humanActionInFlight = true
         loopTask?.cancel()
         loopTask = Task { [weak self] in
             guard let self else { return }
-            await self.applyAndAnimate(action)
+            let applied = await self.applyAndAnimate(action)
+            // Cancelled: the lock now belongs to whoever replaced this task.
+            guard !Task.isCancelled else { return }
+            if !applied {
+                // Rejected before committing: unlock, or the player could
+                // never act again.
+                self.humanActionInFlight = false
+            }
             await self.advance()
         }
     }
@@ -1124,6 +1292,16 @@ final class GameViewModel {
         }
     }
 
+    /// The claim this player already submitted in the open window, so a loss
+    /// is still announced after a resume or a resync.
+    private func submittedClaim(in state: GameState) -> Claim? {
+        switch state.phase {
+        case .awaitingClaims(_, _, let responses), .awaitingKangRob(_, _, let responses):
+            if case .claim(let claim) = responses[localSeat] { claim } else { nil }
+        default: nil
+        }
+    }
+
     private func responseClaims(in state: GameState, tile: Tile, by: Seat) -> [Claim] {
         if case .awaitingClaims = state.phase {
             return Reducer.legalClaims(
@@ -1148,7 +1326,7 @@ final class GameViewModel {
         // the buffered move (re-vetted against the current state) first.
         if let buffered = bufferedProposal, buffered.seat == seat {
             bufferedProposal = nil
-            if let state, GameRunner.actingSeat(in: state) == seat,
+            if buffered.seq == netSeq, let state, GameRunner.actingSeat(in: state) == seat,
                case .applied = Reducer.apply(buffered.action, to: state, rules: rules) {
                 return buffered.action
             }
@@ -1239,7 +1417,7 @@ final class GameViewModel {
     /// cancellation racing the delay).
     @discardableResult
     private func applyAndAnimate(_ action: Action, delay: Double = 0) async -> Bool {
-        guard let old = state else { return false }
+        guard !Task.isCancelled, let old = state else { return false }
         guard case .applied(let new, let events) = Reducer.apply(action, to: old, rules: rules) else {
             // Solo and host vet every action before applying, so a rejection
             // there is a programmer error. A peer can hit this after a
@@ -1252,10 +1430,12 @@ final class GameViewModel {
         }
         if Task.isCancelled { return false }
         state = new
+        // The engine has the move; any further input reads the new phase.
+        humanActionInFlight = false
         if case .host(let transport) = role {
             // Broadcast the moment the state commits — the pacing delay above
             // already ran, so peers replay at the host's rhythm.
-            transport.broadcast(.commit(action: action, seq: netSeq, checksum: MessageCodec.checksum(of: new)))
+            broadcastStep(.commit(action: action, seq: netSeq, checksum: MessageCodec.checksum(of: new)), over: transport)
             netSeq += 1
         }
         if case .finished = new.phase {
@@ -1314,7 +1494,8 @@ final class GameViewModel {
 
     /// The hand tile the coach wants highlighted, when its advice names one.
     private var coachSuggestedTile: Tile? {
-        switch coachAdvice?.move {
+        guard coachShowsPick else { return nil }
+        return switch coachAdvice?.move {
         case .discard(let tile), .declareKang(let tile): tile
         default: nil
         }

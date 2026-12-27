@@ -8,8 +8,9 @@ struct ClaimPromptView: View {
     let prompt: GameViewModel.ClaimPrompt
     let viewModel: GameViewModel
 
+    /// The coach's pick, shown only in Full mode or after "Show me".
     private var recommended: CoachAdvice.Move? {
-        viewModel.coachEnabled ? viewModel.coachAdvice?.move : nil
+        viewModel.coachEnabled && viewModel.coachShowsPick ? viewModel.coachAdvice?.move : nil
     }
 
     private var recommendation: CoachAdvice? {
@@ -19,11 +20,11 @@ struct ClaimPromptView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            // Name the declarer — a first-time player deciding a game-winning
-            // move needs to know whose kang this is and what tile it holds.
+            // Name the source player and tile — a first-time player deciding a
+            // claim needs to know whose discard (or kang) this is.
             Text(prompt.source == .addedKang
                  ? "\(SeatNames.name(for: prompt.by)) is upgrading to Kang — rob the \(prompt.discard.displayName)?"
-                 : "Claim \(prompt.discard.displayName)?")
+                 : "\(SeatNames.name(for: prompt.by)) discarded \(prompt.discard.displayName) — claim it?")
                 .font(.headline)
                 .foregroundStyle(.white)
 
@@ -31,12 +32,37 @@ struct ClaimPromptView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: "graduationcap.fill")
                         .accessibilityHidden(true)
-                    Text(CoachPhrases.reason(for: recommendation))
+                    Text(viewModel.coachShowsPick
+                         ? CoachPhrases.reason(for: recommendation)
+                         : CoachPhrases.principle(for: recommendation))
+                    if !viewModel.coachShowsPick {
+                        Button("Show me") { viewModel.revealCoachPick() }
+                            .font(.caption.bold())
+                            .foregroundStyle(Color(red: 0.45, green: 0.95, blue: 0.9))
+                            .accessibilityHint("Reveals the coach's recommended move")
+                    }
                 }
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.82))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 520)
+            }
+
+            // The full coach card is hidden while a prompt is up, so the
+            // claim/rob-kang beginner tips must render here or never at all.
+            // A tip is retired only once it has actually been on screen.
+            if viewModel.coachEnabled, let tip = viewModel.coachTip {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Image(systemName: "lightbulb.fill")
+                        .accessibilityHidden(true)
+                    Text(tip)
+                }
+                .font(.caption2.italic())
+                .foregroundStyle(.white.opacity(0.75))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 520)
+                .id(tip)
+                .onAppear { viewModel.coachTipShown() }
             }
 
             HStack(spacing: 10) {

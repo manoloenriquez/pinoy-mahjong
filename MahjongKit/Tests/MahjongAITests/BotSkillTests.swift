@@ -44,27 +44,72 @@ struct BotSkillTests {
     func lowSkillDiverges() {
         let sharp = BotPlayer(aggressiveness: 0.5, skill: 1.0)
         let dull = BotPlayer(aggressiveness: 0.5, skill: 0.45)
-        var diverged = false
+        #expect(
+            firstDivergence(between: sharp, and: dull, seeds: 1...6) != nil,
+            "skill 0.45 never changed a decision across sampled games"
+        )
+    }
 
-        // Walk sharp-bot games; whenever the dull bot would choose differently
-        // at the same state, the fumble mechanism is demonstrably active.
-        for seed: UInt64 in 1...6 where !diverged {
+    // MARK: - Hard (the menu's third preset: aggressiveness 0.85, full skill)
+
+    @Test("Hard bots complete games legally and deterministically")
+    func hardGamesTerminate() {
+        let controllers: [Seat: any PlayerController] = Dictionary(
+            uniqueKeysWithValues: Seat.allCases.map { ($0, BotPlayer(aggressiveness: 0.85, skill: 1.0)) }
+        )
+        for seed: UInt64 in 1...8 {
+            let result = GameRunner.run(seed: seed, controllers: controllers, rules: rules)
+            #expect(result.rejections.isEmpty, "seed \(seed): \(result.rejections)")
+            guard case .finished = result.finalState.phase else {
+                Issue.record("Hard game did not finish (seed \(seed))")
+                continue
+            }
+            let again = GameRunner.run(seed: seed, controllers: controllers, rules: rules)
+            #expect(again.actions == result.actions)
+            #expect(again.finalState == result.finalState)
+        }
+    }
+
+    @Test("Hard aggressiveness measurably diverges from Normal")
+    func hardDiverges() {
+        let normal = BotPlayer(aggressiveness: 0.5, skill: 1.0)
+        let hard = BotPlayer(aggressiveness: 0.85, skill: 1.0)
+        let divergence = firstDivergence(between: normal, and: hard, seeds: 1...12)
+        #expect(divergence != nil, "aggressiveness 0.85 never changed a decision across sampled games")
+        if let divergence {
+            // Both picks must still be legal — Hard is a different choice,
+            // never a rule-bending one.
+            let legal = Reducer.legalActions(in: divergence.state, for: divergence.seat, rules: rules)
+            #expect(legal.contains(divergence.a))
+            #expect(legal.contains(divergence.b))
+        }
+    }
+
+    // MARK: - Helpers
+
+    /// Walks games played by `a`; returns the first state where `b` would
+    /// choose differently (proof that the tuning knob is live), or nil.
+    private func firstDivergence(
+        between a: BotPlayer,
+        and b: BotPlayer,
+        seeds: ClosedRange<UInt64>
+    ) -> (state: GameState, seat: Seat, a: Action, b: Action)? {
+        for seed in seeds {
             var state = GameState.newGame(seed: seed, rules: rules)
             var steps = 0
-            while steps < 400, !diverged {
+            while steps < 600 {
                 steps += 1
                 guard let seat = GameRunner.actingSeat(in: state) else { break }
-                let a = sharp.decide(state: state, seat: seat, rules: rules)
-                let b = dull.decide(state: state, seat: seat, rules: rules)
-                if a != b {
-                    diverged = true
-                    break
+                let pickA = a.decide(state: state, seat: seat, rules: rules)
+                let pickB = b.decide(state: state, seat: seat, rules: rules)
+                if let pickA, let pickB, pickA != pickB {
+                    return (state, seat, pickA, pickB)
                 }
-                guard let action = a,
+                guard let action = pickA,
                       case .applied(let next, _) = Reducer.apply(action, to: state, rules: rules) else { break }
                 state = next
             }
         }
-        #expect(diverged, "skill 0.45 never changed a decision across sampled games")
+        return nil
     }
 }

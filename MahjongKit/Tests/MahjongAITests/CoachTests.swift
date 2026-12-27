@@ -7,6 +7,37 @@ struct CoachTests {
 
     private let rules = RuleSet.standard
 
+    /// The app refuses to resume a save that fails this check, so it must
+    /// accept every position a real game can be saved in.
+    @Test("Every position of real games passes save validation")
+    func realGamesAreWellFormed() {
+        let bot = BotPlayer(aggressiveness: 1, skill: 1)
+        var claimsSeen = 0
+        var robsSeen = 0
+        for seed: UInt64 in 1...60 {
+            var state = GameState.newGame(seed: seed, rules: rules)
+            while let seat = GameRunner.actingSeat(in: state) {
+                guard let action = bot.decide(state: state, seat: seat, rules: rules),
+                      case .applied(let next, _) = Reducer.apply(action, to: state, rules: rules) else {
+                    Issue.record("seed \(seed) stopped in \(state.phase)")
+                    return
+                }
+                state = next
+                switch state.phase {
+                case .awaitingClaims(_, _, let responses) where responses.values.contains { $0 != .pass }: claimsSeen += 1
+                case .awaitingKangRob: robsSeen += 1
+                default: break
+                }
+                if !state.isWellFormed(rules: rules) {
+                    Issue.record("seed \(seed) rejected in \(state.phase)")
+                    return
+                }
+            }
+        }
+        #expect(claimsSeen > 0, "no window with a submitted claim was checked")
+        #expect(robsSeen > 0, "no rob-the-kang window was checked")
+    }
+
     @Test("Advice always maps to a legal action across seeded games")
     func adviceIsAlwaysLegal() {
         let bots: [Seat: BotPlayer] = Dictionary(uniqueKeysWithValues: Seat.allCases.map { ($0, BotPlayer()) })
@@ -53,6 +84,42 @@ struct CoachTests {
         #expect(advice.move == .discard(Tile.tiles("9C")[0]))
         #expect(advice.rationale.contains(.isolatedTile))
         #expect(advice.rationale.contains(.terminalTile))
+    }
+
+    @Test("A discard that leaves one tile to win names the winning tiles")
+    func advisesWaits() throws {
+        var state = GameState.newGame(seed: 1, rules: rules)
+        let dealer = state.dealer
+        // Four sets + 7C pair + 4D 5D (waits 3D/6D) + stray 9B to throw.
+        state[dealer].concealed = Tile.tiles("1D 2D 3D 1B 2B 3B 4B 5B 6B 1C 2C 3C 7C 7C 4D 5D 9B")
+        let advice = try #require(Coach.advise(state: state, seat: dealer, rules: rules))
+        #expect(advice.move == .discard(Tile.tiles("9B")[0]))
+        let waits = advice.rationale.compactMap { fact -> [Tile]? in
+            if case .waitingOn(let tiles, _) = fact { tiles } else { nil }
+        }.first
+        #expect(waits == Tile.tiles("3D 6D"))
+        if case .waitingOn(_, let unseen)? = advice.rationale.first(where: { if case .waitingOn = $0 { true } else { false } }) {
+            // Own 3D is visible to us; at most 3 + 4 copies remain unseen.
+            #expect(unseen <= 7 && unseen > 0)
+        }
+    }
+
+    @Test("Tiles already all visible are never promised as a wait")
+    func deadWaits() throws {
+        func waits(exhausting notation: String) throws -> [CoachAdvice.Rationale] {
+            var state = GameState.newGame(seed: 1, rules: rules)
+            let dealer = state.dealer
+            // Waits on 3D/6D; one 3D is already in hand.
+            state[dealer].concealed = Tile.tiles("1D 2D 3D 1B 2B 3B 4B 5B 6B 1C 2C 3C 7C 7C 4D 5D 9B")
+            let other = Seat.allCases.first { $0 != dealer }!
+            state[other].discards = Tile.tiles(notation)
+            return try #require(Coach.advise(state: state, seat: dealer, rules: rules)).rationale
+        }
+        let half = try waits(exhausting: "3D 3D 3D")
+        #expect(half.contains(.waitingOn(Tile.tiles("6D"), unseen: 4)))
+        let dead = try waits(exhausting: "3D 3D 3D 6D 6D 6D 6D")
+        #expect(!dead.contains { if case .waitingOn = $0 { true } else { false } })
+        #expect(dead.contains(.deadWait(Tile.tiles("3D 6D"))))
     }
 
     @Test("Claim advice: take a pung that helps, pass a chow that doesn't")

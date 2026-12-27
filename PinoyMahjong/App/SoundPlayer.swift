@@ -14,25 +14,54 @@ final class SoundPlayer {
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     private var buffers: [String: AVAudioPCMBuffer] = [:]
-    private var started = false
+    /// The graph (attach/connect) is built once; starting the engine is
+    /// retried on demand, because a phone call, Siri, or another app's audio
+    /// stops it and it never restarts on its own.
+    private var graphBuilt = false
+    private var observers: [NSObjectProtocol] = []
 
-    private init() {}
+    private init() {
+        let center = NotificationCenter.default
+        // Interruption ended / engine reconfigured (route change, sample-rate
+        // change): drop the stopped state so the next effect restarts it.
+        for name in [AVAudioSession.interruptionNotification, Notification.Name.AVAudioEngineConfigurationChange] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    SoundPlayer.shared.handleAudioReset()
+                }
+            })
+        }
+    }
+
+    private func handleAudioReset() {
+        // A configuration change invalidates cached buffers' format.
+        if engine.isRunning == false {
+            buffers.removeAll()
+        }
+    }
 
     private func startIfNeeded() {
-        guard !started else { return }
-        started = true
-        try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+        if !graphBuilt {
+            graphBuilt = true
+            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: nil)
+            engine.mainMixerNode.outputVolume = 0.35
+        }
+        guard !engine.isRunning else { return }
         try? AVAudioSession.sharedInstance().setActive(true)
-        engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: nil)
-        engine.mainMixerNode.outputVolume = 0.35
-        try? engine.start()
-        player.play()
+        do {
+            try engine.start()
+            player.play()
+        } catch {
+            // Still interrupted (e.g. mid-call): stay silent, retry next effect.
+        }
     }
 
     func play(_ effect: Effect) {
         startIfNeeded()
         guard engine.isRunning else { return }
+        if !player.isPlaying { player.play() }
         let buffer: AVAudioPCMBuffer?
         switch effect {
         case .draw:

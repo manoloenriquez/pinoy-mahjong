@@ -6,19 +6,35 @@ import MahjongAI
 struct CoachView: View {
     let advice: CoachAdvice
     let tip: String?
+    /// Full mode (or after "Show me"): name the move. Hints: principle only.
+    let showsPick: Bool
+    let onReveal: () -> Void
+    /// Fired when a tip is actually on screen — that is the moment it counts
+    /// as "seen", never when it was merely computed.
+    let onTipShown: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: "graduationcap.fill")
                     .accessibilityHidden(true)
-                Text(CoachPhrases.headline(for: advice))
+                Text(showsPick ? CoachPhrases.headline(for: advice) : "Coach hint")
                     .font(.subheadline.bold())
             }
-            Text(CoachPhrases.reason(for: advice))
+            Text(showsPick ? CoachPhrases.reason(for: advice) : CoachPhrases.principle(for: advice))
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.85))
                 .fixedSize(horizontal: false, vertical: true)
+            if !showsPick {
+                Button(action: onReveal) {
+                    Label("Show me", systemImage: "eye")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.white.opacity(0.15), in: Capsule())
+                }
+                .accessibilityHint("Reveals the tile the coach recommends")
+            }
             if let tip {
                 Divider().overlay(.white.opacity(0.25))
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -29,6 +45,10 @@ struct CoachView: View {
                 .font(.caption2.italic())
                 .foregroundStyle(.white.opacity(0.75))
                 .fixedSize(horizontal: false, vertical: true)
+                // `.id(tip)` re-runs onAppear when the text changes while the
+                // panel stays up (a new tip landing over an old one).
+                .id(tip)
+                .onAppear(perform: onTipShown)
             }
         }
         .padding(12)

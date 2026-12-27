@@ -1,0 +1,26 @@
+# Pinoy Mahjong — Privacy Policy
+
+Effective 27 December 2026.
+
+Pinoy Mahjong does not collect, store on a server, sell or share any personal
+data. There are no accounts, ads, analytics or trackers, and the app never
+connects to the internet.
+
+**What stays on your device.** Your saved game, scores, settings, the lessons
+you have read and the player name you type are kept only on your device.
+Deleting the app deletes them.
+
+**Nearby play.** If you choose Host or Join, the app uses your local network
+and Bluetooth to connect directly to devices near you. The name you typed (or
+your device's name if you left it blank) is visible to nearby devices that are
+looking for a table while you host or join. The moves in the game are sent,
+encrypted, only to the devices at your table. Other devices keep none
+of it after the game ends. iOS asks for your permission first, and you can turn it off at any time
+in Settings → Privacy & Security → Local Network.
+
+**Children.** The app collects no data from anyone, including children.
+
+**Changes.** If this policy changes, the new version will be posted on this
+page and in the app, with a new effective date.
+
+**Questions.** Use the support page linked from the app's App Store listing.

@@ -26,6 +26,12 @@ final class LobbyViewModel {
     private(set) var foundHosts: [(id: String, name: String)] = []
     private(set) var joinStage: JoinStage = .browsing
     private(set) var errorMessage: String?
+    /// Advertising/browsing failed to start (Local Network permission off).
+    /// Shown with a button to Settings; nothing else on this screen works.
+    private(set) var discoveryFailed = false
+    /// Joiner: gives up on an invitation MultipeerConnectivity never answers.
+    private var joinTimeout: Task<Void, Never>?
+    static let joinTimeoutSeconds: Double = 25
 
     /// Fires when the game starts (host tapped Start / start message arrived).
     /// The receiver takes ownership of the transport.
@@ -62,7 +68,14 @@ final class LobbyViewModel {
 
     /// Tear down without starting a game (user backed out).
     func cancel() {
+        joinTimeout?.cancel()
+        joinTimeout = nil
         transport.disconnect()
+    }
+
+    /// Display name of a discovered host, for "Connecting to Kap's table…".
+    func hostName(_ hostID: String) -> String {
+        foundHosts.first { $0.id == hostID }?.name ?? Self.cleanName(hostID)
     }
 
     // MARK: - Host
@@ -108,10 +121,18 @@ final class LobbyViewModel {
         invitedHostID = hostID
         errorMessage = nil
         transport.invite(hostID)
+        joinTimeout?.cancel()
+        joinTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.joinTimeoutSeconds))
+            guard !Task.isCancelled, let self, self.joinStage == .connecting(hostID: hostID) else { return }
+            self.returnToBrowsing(error: "\(self.hostName(hostID)) didn't answer. Make sure you're both nearby, then try again.")
+        }
     }
 
     /// Joiner-only: back out of the current table but keep browsing.
     private func returnToBrowsing(error: String?) {
+        joinTimeout?.cancel()
+        joinTimeout = nil
         errorMessage = error
         roster = []
         joinStage = .browsing
@@ -137,11 +158,14 @@ final class LobbyViewModel {
         transport.onLostHost = { [weak self] hostID in
             self?.foundHosts.removeAll { $0.id == hostID }
         }
+        transport.onDiscoveryFailed = { [weak self] in
+            self?.discoveryFailed = true
+        }
     }
 
     /// MCPeerID names carry a uniqueness suffix ("Kap's iPhone#3f2a") — show
     /// the clean part until `hello`/roster supplies the real name.
-    private static func cleanName(_ peerID: String) -> String {
+    static func cleanName(_ peerID: String) -> String {
         peerID.split(separator: "#").dropLast().joined(separator: "#").ifEmpty(peerID)
     }
 
@@ -152,7 +176,7 @@ final class LobbyViewModel {
         }
         switch (mode, message) {
         case (.host, .hello(let name, let version)):
-            guard version == MessageCodec.protocolVersion else {
+            guard MessageCodec.isCompatible(peerVersion: version) else {
                 transport.send(.gameEnded(reason: "Different app versions — update Pinoy Mahjong on both devices."), to: peerID)
                 return
             }
@@ -166,6 +190,8 @@ final class LobbyViewModel {
         case (.join, .roster(let roster)):
             self.roster = roster
             joinStage = .waiting
+            joinTimeout?.cancel()
+            joinTimeout = nil
 
         case (.join, .start(let config)):
             guard !started else { return }
@@ -209,9 +235,9 @@ final class LobbyViewModel {
                 // joiner's hello, so the extra sends are harmless.)
                 transport.send(.hello(displayName: localPlayerName, protocolVersion: MessageCodec.protocolVersion), to: peerID)
             } else if peerID == invitedHostID, case .connecting = joinStage {
-                returnToBrowsing(error: "Couldn't connect. Try again.")
+                returnToBrowsing(error: "Couldn't connect to \(hostName(peerID)). Try again.")
             } else if peerID == invitedHostID, joinStage == .waiting {
-                returnToBrowsing(error: "The host left.")
+                returnToBrowsing(error: "\(hostName(peerID)) closed the table.")
             }
         }
     }

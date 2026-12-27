@@ -33,6 +33,10 @@ final class MultipeerTransport: NSObject, GameTransport {
     /// Joiner-only: nearby hosts appearing/disappearing while browsing.
     var onFoundHost: ((String) -> Void)?
     var onLostHost: ((String) -> Void)?
+    /// Advertising or browsing could not start — almost always the Local
+    /// Network permission being off. Lobby-only concern, so it lives on the
+    /// concrete transport rather than the `GameTransport` protocol.
+    var onDiscoveryFailed: (() -> Void)?
 
     var localPeerID: String {
         myPeerID.displayName
@@ -59,10 +63,21 @@ final class MultipeerTransport: NSObject, GameTransport {
         // MCPeerID display names must be unique in a session; two identically
         // named iPhones would otherwise collide. The suffix never shows in UI
         // (rosters use the clean name from `hello`).
-        self.myPeerID = MCPeerID(displayName: "\(name)#\(UUID().uuidString.prefix(4))")
+        self.myPeerID = MCPeerID(displayName: Self.peerName(for: name))
         self.session = MCSession(peer: myPeerID, securityIdentity: nil, encryptionPreference: .required)
         super.init()
         session.delegate = self
+    }
+
+    /// MCPeerID raises an exception (a crash) when the name exceeds 63 UTF-8
+    /// BYTES, which a short run of emoji does. The suffix is long enough that
+    /// two devices with the same name never share an ID, because the ID is
+    /// what assigns seats.
+    static func peerName(for name: String) -> String {
+        let suffix = "#" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)
+        var short = name
+        while short.utf8.count + suffix.utf8.count > 63 { short.removeLast() }
+        return (short.isEmpty ? "Player" : short) + suffix
     }
 
     func start() {
@@ -198,6 +213,12 @@ extension MultipeerTransport: MCNearbyServiceAdvertiserDelegate {
             boxedHandler.value(true, self.session)
         }
     }
+
+    nonisolated func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didNotStartAdvertisingPeer error: Error) {
+        Task { @MainActor in
+            self.onDiscoveryFailed?()
+        }
+    }
 }
 
 // MARK: - MCNearbyServiceBrowserDelegate (joiner)
@@ -220,6 +241,12 @@ extension MultipeerTransport: MCNearbyServiceBrowserDelegate {
                 self.knownPeers[boxed.value.displayName] = nil
             }
             self.onLostHost?(boxed.value.displayName)
+        }
+    }
+
+    nonisolated func browser(_ browser: MCNearbyServiceBrowser, didNotStartBrowsingForPeers error: Error) {
+        Task { @MainActor in
+            self.onDiscoveryFailed?()
         }
     }
 }

@@ -1,0 +1,4 @@
+{
+  "demoAccountRequired": false,
+  "notes": "No account or internet connection is needed. Tap New Game to play against three bots. Host and Join are optional and connect devices in the same room over the local network (MultipeerConnectivity) with the Local Network permission. Host also works on one device (Start with Bots); testing a game between two people needs two devices with the same build. Scores are markers only: no money, betting or purchases. The privacy policy is also in the app under About."
+}

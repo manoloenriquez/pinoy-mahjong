@@ -14,17 +14,32 @@ struct GameContainerView: View {
 
     @Bindable var viewModel: GameViewModel
     @State private var scene = GameScene(size: CGSize(width: 852, height: 393))
+    @State private var boardDrawn = false
     @State private var showsDiscardLog = false
     @State private var confirmHostQuit = false
+    @State private var showsHowToPlay = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Overlay entrances slide in, or simply fade under Reduce Motion.
+    private func slide(_ edge: Edge) -> AnyTransition {
+        reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)
+    }
 
     var body: some View {
         GeometryReader { proxy in
-            // Full-screen board: the scene resizes to the view and scales its
-            // elements with screen size (down on small phones, up on iPad).
-            // Must mirror GameScene.bs exactly so the chrome tracks the tiles.
-            let boardScale = min(min(proxy.size.width / 880, proxy.size.height / 400), 1.6)
+            // The board draws edge to edge, but `proxy.size` is only the
+            // safe area. Handing that to the scene made SpriteKit stretch
+            // the whole table to fill the rest of the screen.
+            let insets = proxy.safeAreaInsets
+            let fullSize = CGSize(
+                width: proxy.size.width + insets.leading + insets.trailing,
+                height: proxy.size.height + insets.top + insets.bottom
+            )
+            let layout = BoardLayout(size: fullSize, insets: UIEdgeInsets(
+                top: insets.top, left: insets.leading, bottom: insets.bottom, right: insets.trailing
+            ))
             let viewport = BoardViewport(
-                size: proxy.size,
+                size: fullSize,
                 top: proxy.safeAreaInsets.top,
                 left: proxy.safeAreaInsets.leading,
                 bottom: proxy.safeAreaInsets.bottom,
@@ -34,8 +49,10 @@ struct GameContainerView: View {
             ZStack {
                 SpriteView(scene: scene)
                     .ignoresSafeArea()
-                    .accessibilityIdentifier("game-board")
+                    // BoardAccessibilityOverlay describes the board instead.
+                    .accessibilityHidden(true)
                     .onAppear {
+                        scene.onFirstFrames = { boardDrawn = true }
                         scene.updateViewport(
                             size: viewport.size,
                             top: viewport.top,
@@ -53,8 +70,28 @@ struct GameContainerView: View {
                         viewModel.attachRenderer(scene)
                     }
 
-                overlayChrome(boardScale: boardScale, viewportHeight: proxy.size.height)
+                // SpriteKit shows a plain grey view until it has drawn, which
+                // flashed every time a table opened.
+                if !boardDrawn {
+                    Color(red: 0.09, green: 0.30, blue: 0.22)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
+
+                // VoiceOver's view of the pixel board; touch passes through.
+                BoardAccessibilityOverlay(viewModel: viewModel)
+                    .allowsHitTesting(false)
+
+                overlayChrome(layout: layout, viewportHeight: proxy.size.height)
+
+                if showsHowToPlay {
+                    HowToPlayView { showsHowToPlay = false }
+                        .ignoresSafeArea()
+                        .transition(.opacity)
+                        .zIndex(20)
+                }
             }
+            .animation(.easeInOut(duration: 0.2), value: showsHowToPlay)
             .onChange(of: viewport) { _, viewport in
                 scene.updateViewport(
                     size: viewport.size,
@@ -103,7 +140,7 @@ struct GameContainerView: View {
         )
     }
 
-    private func overlayChrome(boardScale: CGFloat, viewportHeight: CGFloat) -> some View {
+    private func overlayChrome(layout: BoardLayout, viewportHeight: CGFloat) -> some View {
         ZStack(alignment: .topTrailing) {
           VStack {
             HStack {
@@ -121,6 +158,7 @@ struct GameContainerView: View {
                         .background(.black.opacity(0.35), in: Capsule())
                         .foregroundStyle(.white)
                 }
+                .fixedSize()
 
                 // Hand sort control — the active mode is always visible.
                 Button {
@@ -133,64 +171,129 @@ struct GameContainerView: View {
                         .background(.black.opacity(0.35), in: Capsule())
                         .foregroundStyle(.white)
                 }
+                .fixedSize()
+                .accessibilityLabel("Sort hand")
+                .accessibilityValue(viewModel.sortMode.label)
 
                 // Animation speed — cycles Slow → Normal → Fast, mid-game OK.
                 Button {
                     viewModel.cycleSpeed()
                 } label: {
+                    // Icon only: the scores beside it need the room.
                     Label(viewModel.speed.label, systemImage: viewModel.speed.icon)
+                        .labelStyle(.iconOnly)
                         .font(.footnote.bold())
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                         .background(.black.opacity(0.35), in: Capsule())
                         .foregroundStyle(.white)
                 }
+                .fixedSize()
+                .accessibilityLabel("Game speed")
+                .accessibilityValue(viewModel.speed.label)
 
-                Spacer()
+                // Help: the rules course, and the coach level (solo only —
+                // the coach sits out multiplayer). Never leaves the table.
+                Menu {
+                    Button {
+                        showsHowToPlay = true
+                    } label: {
+                        Label("How to Play", systemImage: "book")
+                    }
+                    if !viewModel.isMultiplayer {
+                        Picker("Coach", selection: Binding(
+                            get: { viewModel.coachMode },
+                            set: { viewModel.selectCoachMode($0) }
+                        )) {
+                            ForEach(CoachMode.allCases, id: \.self) { mode in
+                                Text("Coach: \(mode.label)").tag(mode)
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Help", systemImage: "questionmark.circle")
+                        .font(.footnote.bold())
+                        .labelStyle(.iconOnly)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(.black.opacity(0.35), in: Capsule())
+                        .foregroundStyle(.white)
+                }
+                .accessibilityLabel("Help and coach")
+                .fixedSize()
+
+                Spacer(minLength: 0)
 
                 // Running session tally.
                 HStack(spacing: 10) {
                     ForEach(Seat.allCases, id: \.self) { seat in
-                        Text("\(SeatNames.shortName(for: seat)) \(viewModel.markers[seat.rawValue])")
-                            .font(.caption2.bold().monospacedDigit())
-                            .lineLimit(1)
+                        // A long name may shorten; the score never does.
+                        HStack(spacing: 3) {
+                            Text(SeatNames.name(for: seat))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Text("\(viewModel.markers[seat.rawValue])")
+                                .monospacedDigit()
+                                .fixedSize()
+                        }
+                        .font(.caption2.bold())
+                        .accessibilityElement(children: .combine)
                     }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
                 .background(.black.opacity(0.35), in: Capsule())
                 .foregroundStyle(.white.opacity(0.9))
+                .layoutPriority(1)
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 Button {
                     showsDiscardLog.toggle()
                 } label: {
-                    Label("Log", systemImage: "list.bullet.rectangle")
+                    // Open state is carried by the filled icon as well as the
+                    // tint, so it never depends on colour alone (NFR-16).
+                    Label("Log", systemImage: showsDiscardLog ? "list.bullet.rectangle.fill" : "list.bullet.rectangle")
                         .font(.footnote.bold())
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                         .background(showsDiscardLog ? .white.opacity(0.25) : .black.opacity(0.35), in: Capsule())
                         .foregroundStyle(.white)
                 }
+                .fixedSize()
+                .accessibilityLabel("Discard log")
+                .accessibilityValue(showsDiscardLog ? "Open" : "Closed")
 
                 if viewModel.isHumanTurn {
                     Text("Your turn")
+                        .fixedSize()
                         .font(.footnote.bold())
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                         .background(.yellow.opacity(0.85), in: Capsule())
                         .foregroundStyle(.black)
                 } else if let name = viewModel.waitingOnName {
-                    Text("Waiting for \(name)…")
-                        .font(.footnote.bold())
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(.black.opacity(0.35), in: Capsule())
-                        .foregroundStyle(.white.opacity(0.85))
+                    // The names beside the scores come first; this shortens
+                    // to fit what is left (the turn ring shows who too).
+                    ViewThatFits(in: .horizontal) {
+                        Text("Waiting for \(name)…").fixedSize()
+                        Label(name, systemImage: "hourglass").fixedSize()
+                        Image(systemName: "hourglass")
+                    }
+                    .font(.footnote.bold())
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(.black.opacity(0.35), in: Capsule())
+                    .foregroundStyle(.white.opacity(0.85))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Waiting for \(name)")
                 } else {
                     // Keeps the tally centered when the turn chip is absent.
-                    Color.clear.frame(width: 70, height: 1)
+                    Text("Your turn")
+                        .fixedSize()
+                        .font(.footnote.bold())
+                        .padding(.horizontal, 12)
+                        .hidden()
                 }
             }
             .padding(.horizontal, 16)
@@ -204,7 +307,7 @@ struct GameContainerView: View {
                     .background(.orange.opacity(0.92), in: Capsule())
                     .foregroundStyle(.black)
                     .padding(.top, 6)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(slide(.top))
             }
 
             if let notice = viewModel.claimLostNotice {
@@ -215,7 +318,7 @@ struct GameContainerView: View {
                     .background(.orange.opacity(0.92), in: Capsule())
                     .foregroundStyle(.black)
                     .padding(.top, 6)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(slide(.top))
             }
 
             Spacer()
@@ -230,8 +333,14 @@ struct GameContainerView: View {
             // overlays over the board for the same decision.
             if viewModel.coachEnabled, viewModel.claimPrompt == nil, let advice = viewModel.coachAdvice {
                 HStack {
-                    CoachView(advice: advice, tip: viewModel.coachTip)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+                    CoachView(
+                        advice: advice,
+                        tip: viewModel.coachTip,
+                        showsPick: viewModel.coachShowsPick,
+                        onReveal: { viewModel.revealCoachPick() },
+                        onTipShown: { viewModel.coachTipShown() }
+                    )
+                    .transition(slide(.leading))
                     Spacer()
                 }
                 .padding(.leading, 16)
@@ -240,10 +349,10 @@ struct GameContainerView: View {
 
             if let prompt = viewModel.claimPrompt {
                 ClaimPromptView(prompt: prompt, viewModel: viewModel)
-                    .padding(.bottom, 108 * boardScale)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .padding(.bottom, layout.actionBarBottomPadding)
+                    .transition(slide(.bottom))
             } else if viewModel.isHumanTurn {
-                humanActionBar(boardScale: boardScale)
+                humanActionBar(layout: layout)
             }
           }
 
@@ -256,7 +365,7 @@ struct GameContainerView: View {
               .frame(height: min(250, max(150, viewportHeight * 0.46)))
               .padding(.trailing, 16)
               .padding(.top, 50)
-              .transition(.move(edge: .trailing).combined(with: .opacity))
+              .transition(slide(.trailing))
               .zIndex(10)
           }
         }
@@ -267,8 +376,9 @@ struct GameContainerView: View {
         .animation(.spring(duration: 0.25), value: viewModel.coachAdvice)
     }
 
-    private func humanActionBar(boardScale: CGFloat) -> some View {
+    private func humanActionBar(layout: BoardLayout) -> some View {
         HStack(spacing: 10) {
+            Spacer()
             if viewModel.humanCanDeclareWin {
                 Button {
                     viewModel.declareWin()
@@ -293,7 +403,6 @@ struct GameContainerView: View {
                         .foregroundStyle(.black)
                 }
             }
-            Spacer()
             Button {
                 viewModel.confirmDiscard()
             } label: {
@@ -310,11 +419,10 @@ struct GameContainerView: View {
             .disabled(viewModel.selectedTile == nil)
         }
         .padding(.leading, 20)
-        // Keep the Discard control left of both the bottom meld strip and the
-        // right seat's vertical strip. Those lanes can both be occupied late
-        // in a hand, so merely clearing one still produces a crowded pile.
-        .padding(.trailing, 156 * boardScale)
-        .padding(.bottom, 112 * boardScale)
+        // BoardLayout reserves this line: above the hand, below the right
+        // seat's river, left of the player's own exposed sets.
+        .padding(.trailing, layout.actionBarTrailingPadding)
+        .padding(.bottom, layout.actionBarBottomPadding)
     }
 
     /// A kang that promotes an existing exposed pung (you punged holding the
@@ -334,14 +442,14 @@ struct GameContainerView: View {
 
     private var outcomeBinding: Binding<OutcomeBox?> {
         Binding(
-            get: { viewModel.outcome.map { OutcomeBox(outcome: $0) } },
+            get: { viewModel.showsResultSheet ? viewModel.outcome.map { OutcomeBox(outcome: $0) } : nil },
             set: { _ in }
         )
     }
 
     private var multiplayerEndedBinding: Binding<Bool> {
         Binding(
-            get: { viewModel.multiplayerEnded != nil },
+            get: { viewModel.showsEndedAlert },
             set: { _ in }
         )
     }

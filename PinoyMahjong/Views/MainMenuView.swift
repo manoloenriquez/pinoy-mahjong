@@ -3,6 +3,9 @@ import SwiftUI
 struct MainMenuView: View {
     @Bindable var viewModel: GameViewModel
     let onMultiplayer: (LobbyViewModel.Mode) -> Void
+    @State private var showsHowToPlay = false
+    @State private var showsAbout = false
+    @State private var confirmsNewGame = false
 
     private let gold = Color(red: 0.95, green: 0.75, blue: 0.25)
     private let goldText = Color(red: 0.25, green: 0.15, blue: 0.02)
@@ -27,6 +30,24 @@ struct MainMenuView: View {
                 menu(compact: true)
             }
         }
+        .overlay(alignment: .bottomTrailing) {
+            Button("About & Privacy") { showsAbout = true }
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.7))
+                .padding(12)
+                .contentShape(Rectangle())
+        }
+        .ignoresSafeArea(.keyboard)
+        .fullScreenCover(isPresented: $showsHowToPlay) {
+            HowToPlayView { showsHowToPlay = false }
+        }
+        .sheet(isPresented: $showsAbout) { AboutView() }
+        .alert("Start a new game?", isPresented: $confirmsNewGame) {
+            Button("New Game", role: .destructive) { viewModel.startNewGame() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your saved game and its scores will be replaced.")
+        }
     }
 
     private func menu(compact: Bool) -> some View {
@@ -46,36 +67,85 @@ struct MainMenuView: View {
                 Text("Pinoy Mahjong")
                     .font(.system(size: compact ? 26 : 32, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("16 tiles · 5 sets + a pair · you vs three bots")
+                Text("Filipino 16-tile mahjong · offline · play bots or friends nearby")
                     .font(.footnote)
                     .foregroundStyle(.white.opacity(0.7))
             }
 
             VStack(spacing: compact ? 7 : 10) {
-                if viewModel.hasSavedSession {
+                // Resume (when a save exists) and New Game share one row so
+                // the column fits a landscape iPhone with How to Play added.
+                HStack(spacing: 8) {
+                    if viewModel.hasSavedSession {
+                        Button {
+                            viewModel.resumeSavedSession()
+                        } label: {
+                            Text("Resume")
+                                .font(.title3.bold())
+                                .frame(width: 150)
+                                .padding(.vertical, compact ? 8 : 11)
+                                .background(gold, in: Capsule())
+                                .foregroundStyle(goldText)
+                        }
+                    }
                     Button {
-                        viewModel.resumeSavedSession()
+                        if viewModel.hasSavedSession {
+                            confirmsNewGame = true
+                        } else {
+                            viewModel.startNewGame()
+                        }
                     } label: {
-                        Text("Resume")
+                        Text("New Game")
                             .font(.title3.bold())
-                            .frame(width: 220)
+                            .frame(width: viewModel.hasSavedSession ? 150 : 220)
                             .padding(.vertical, compact ? 8 : 11)
-                            .background(gold, in: Capsule())
-                            .foregroundStyle(goldText)
+                            .background(
+                                viewModel.hasSavedSession ? AnyShapeStyle(.white.opacity(0.15)) : AnyShapeStyle(gold),
+                                in: Capsule()
+                            )
+                            .foregroundStyle(viewModel.hasSavedSession ? Color.white : goldText)
                     }
                 }
-                Button {
-                    viewModel.startNewGame()
-                } label: {
-                    Text("New Game")
-                        .font(.title3.bold())
-                        .frame(width: 220)
-                        .padding(.vertical, compact ? 8 : 11)
-                        .background(
-                            viewModel.hasSavedSession ? AnyShapeStyle(.white.opacity(0.15)) : AnyShapeStyle(gold),
-                            in: Capsule()
-                        )
-                        .foregroundStyle(viewModel.hasSavedSession ? Color.white : goldText)
+
+                HStack(spacing: 8) {
+                    Button {
+                        showsHowToPlay = true
+                    } label: {
+                        Label("How to Play", systemImage: "book")
+                            .font(.subheadline.bold())
+                            .frame(width: 140)
+                            .padding(.vertical, compact ? 8 : 10)
+                            .background(
+                                HowToPlayProgress.hasStarted ? AnyShapeStyle(.white.opacity(0.15)) : AnyShapeStyle(teal),
+                                in: Capsule()
+                            )
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityHint("Rules, lessons and a glossary for new players")
+                    // Local multiplayer over Wi-Fi/Bluetooth: host a table or
+                    // join a nearby one. Bots fill any empty seats.
+                    Button {
+                        onMultiplayer(.host)
+                    } label: {
+                        Label("Host", systemImage: "antenna.radiowaves.left.and.right")
+                            .font(.subheadline.bold())
+                            .frame(width: 96)
+                            .padding(.vertical, compact ? 8 : 10)
+                            .background(.white.opacity(0.15), in: Capsule())
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityLabel("Host a nearby table")
+                    Button {
+                        onMultiplayer(.join)
+                    } label: {
+                        Label("Join", systemImage: "person.2.wave.2")
+                            .font(.subheadline.bold())
+                            .frame(width: 96)
+                            .padding(.vertical, compact ? 8 : 10)
+                            .background(.white.opacity(0.15), in: Capsule())
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityLabel("Join a nearby table")
                 }
 
                 // Your display name — what other players see at your seat in
@@ -85,7 +155,10 @@ struct MainMenuView: View {
                     Text("Name")
                         .font(.caption.bold())
                         .foregroundStyle(.white.opacity(0.62))
+                    // A vertical Divider in an HStack takes all the height it
+                    // is offered; pin it or the capsule balloons.
                     Divider()
+                        .frame(height: 16)
                         .overlay(.white.opacity(0.2))
                     TextField(text: $viewModel.playerName) {
                         Text("Your name").foregroundStyle(.white.opacity(0.4))
@@ -98,64 +171,25 @@ struct MainMenuView: View {
                     .textInputAutocapitalization(.words)
                     .autocorrectionDisabled()
                     .accessibilityLabel("Player name")
+                    .accessibilityHint("Shown to other players at nearby tables")
                 }
                 .frame(width: 220)
                 .padding(.horizontal, 12)
-                .padding(.vertical, compact ? 8 : 10)
+                .padding(.vertical, compact ? 7 : 9)
                 .background(.white.opacity(0.12), in: Capsule())
 
-                // Local multiplayer over Wi-Fi/Bluetooth: host a table or
-                // join a nearby one. Bots fill any empty seats.
-                HStack(spacing: 8) {
-                    Button {
-                        onMultiplayer(.host)
-                    } label: {
-                        Label("Host", systemImage: "antenna.radiowaves.left.and.right")
-                            .font(.subheadline.bold())
-                            .frame(width: 106)
-                            .padding(.vertical, compact ? 8 : 10)
-                            .background(.white.opacity(0.15), in: Capsule())
-                            .foregroundStyle(.white)
+                // Beginner coach: Hints teach the principle, Full names the
+                // move. Long-press to bring back the one-time tips.
+                optionRow(
+                    title: "Coach",
+                    options: CoachMode.allCases.map { ($0.label, $0 == viewModel.coachMode) },
+                    select: { viewModel.selectCoachMode(CoachMode.allCases[$0]) },
+                    accent: teal
+                )
+                .contextMenu {
+                    Button("Reset beginner tips") {
+                        viewModel.resetCoachTips()
                     }
-                    Button {
-                        onMultiplayer(.join)
-                    } label: {
-                        Label("Join", systemImage: "wifi")
-                            .font(.subheadline.bold())
-                            .frame(width: 106)
-                            .padding(.vertical, compact ? 8 : 10)
-                            .background(.white.opacity(0.15), in: Capsule())
-                            .foregroundStyle(.white)
-                    }
-                }
-
-                // Beginner mode: the coach recommends moves and explains
-                // the game as you play.
-                Button {
-                    viewModel.toggleCoach()
-                } label: {
-                    HStack(spacing: 7) {
-                        if viewModel.coachEnabled {
-                            Image(systemName: "graduationcap.fill")
-                                .accessibilityHidden(true)
-                        }
-                        Text(viewModel.coachEnabled ? "Coach: On" : "Coach: Off")
-                    }
-                        .font(.subheadline.bold())
-                        .frame(width: 220)
-                        .padding(.vertical, compact ? 8 : 10)
-                        .background(
-                            viewModel.coachEnabled ? AnyShapeStyle(teal) : AnyShapeStyle(.white.opacity(0.15)),
-                            in: Capsule()
-                        )
-                        .foregroundStyle(.white)
-                }
-                .accessibilityLabel("Coach")
-                .accessibilityValue(viewModel.coachEnabled ? "On" : "Off")
-                if !compact {
-                    Text("New to mahjong? Turn the coach on.")
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.55))
                 }
 
                 optionRow(
@@ -191,7 +225,16 @@ struct MainMenuView: View {
                 Button {
                     select(index)
                 } label: {
-                    Text(option.label)
+                    // Checkmark + tint: the selected segment never relies on
+                    // colour alone (NFR-16).
+                    HStack(spacing: 3) {
+                        if option.selected {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .accessibilityHidden(true)
+                        }
+                        Text(option.label)
+                    }
                         .font(.caption.bold())
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
@@ -201,6 +244,8 @@ struct MainMenuView: View {
                         )
                         .foregroundStyle(option.selected ? .black : .white)
                 }
+                .accessibilityLabel("\(title): \(option.label)")
+                .accessibilityAddTraits(option.selected ? [.isSelected] : [])
             }
         }
     }
